@@ -127,7 +127,7 @@ export function WorkflowNodeHoverTrigger({
     if (!target) return;
     const rect = target.getBoundingClientRect();
     const viewportWidth = window.innerWidth || 1280;
-    const halfBox = 128;
+    const halfBox = Math.min(124, Math.max(90, (viewportWidth - 24) / 2));
     const centerX = rect.left + rect.width / 2;
     const clampedX = Math.max(halfBox + 12, Math.min(viewportWidth - halfBox - 12, centerX));
     const placeBelow = rect.top < 140;
@@ -196,7 +196,7 @@ export function WorkflowNodeHoverTrigger({
               left: `${anchor.left}px`,
               transform: anchor.placeBelow ? "translate(-50%, 0)" : "translate(-50%, -100%)",
             }}
-            className="pointer-events-none fixed z-[120] w-[248px] rounded-xl border border-border/90 bg-popover px-3.5 py-2.5 text-left text-popover-foreground shadow-[var(--fy-pop)]"
+            className="pointer-events-none fixed z-[120] w-[min(248px,calc(100vw-24px))] rounded-xl border border-border/90 bg-popover px-3.5 py-2.5 text-left text-popover-foreground shadow-[var(--fy-pop)]"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">

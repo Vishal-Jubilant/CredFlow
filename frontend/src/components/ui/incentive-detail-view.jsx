@@ -1,15 +1,14 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  ArrowDown,
   Ban,
   Building2,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock3,
-  Download,
   Layers,
+  Pencil,
   Shield,
   ShieldCheck,
   UserRound,
@@ -19,15 +18,22 @@ import {
 import {
   APPROVAL_STAGES,
   DAILY_INT_TYPE,
+  PAYOUT_STATUS_ROLES,
   computeDailyIntShareReward,
   formatApprovalDateTime,
   formatNumericDate,
+  formatRatePctValue,
+  formatVerifierEditBadge,
   getApprovalTimeline,
   getDailyIntTierRate,
+  getDefaultRatePctForType,
+  getIncentiveTypeBadgeClass,
   getStageMeta,
   getVisibleApprovalTimeline,
+  isApprovedForRole,
+  isEditedByVerifier,
 } from "@/lib/workflow";
-import { E_OUT, Magnetic, RiseTitle, cardV, fileV, viewV } from "@/components/ui/view-motion";
+import { E_OUT, RiseTitle, cardV, fileV, viewV } from "@/components/ui/view-motion";
 import {
   WorkflowNodeHoverTrigger,
   computeWorkflowStepTimestamps,
@@ -114,47 +120,17 @@ const STATUS_META = {
   },
 };
 
-function getWorkflowHeaderBadge(stageMeta, viewerRole = "Admin") {
-  if (viewerRole === "Partner") {
-    if (stageMeta.stage === APPROVAL_STAGES.VERIFIER_SCHEDULED) {
-      return {
-        label: "Step 1 of 3",
-        cls: "border-transparent bg-[#e0f2fe] text-[#0369a1] dark:bg-[#102d40] dark:text-[#7dd3fc]",
-      };
-    }
-    if (
-      stageMeta.stage === APPROVAL_STAGES.VERIFIER_PENDING ||
-      stageMeta.stage === APPROVAL_STAGES.VERIFIER_DECLINED
-    ) {
-      const declined = stageMeta.stage === APPROVAL_STAGES.VERIFIER_DECLINED;
-      return {
-        label: "Step 2 of 3",
-        cls: declined
-          ? "border-[color-mix(in_srgb,var(--fy-rose)_34%,transparent)] bg-[var(--fy-rose-bg)] text-[var(--fy-rose)]"
-          : "border-[color-mix(in_srgb,var(--fy-amber)_34%,transparent)] bg-[var(--fy-amber-bg)] text-[var(--fy-amber)]",
-      };
-    }
-    if (
-      stageMeta.stage === APPROVAL_STAGES.PARTNER_PENDING ||
-      stageMeta.stage === APPROVAL_STAGES.PARTNER_DECLINED
-    ) {
-      const declined = stageMeta.stage === APPROVAL_STAGES.PARTNER_DECLINED;
-      return {
-        label: "Step 3 of 3",
-        cls: declined
-          ? "border-[color-mix(in_srgb,var(--fy-rose)_34%,transparent)] bg-[var(--fy-rose-bg)] text-[var(--fy-rose)]"
-          : "border-[color-mix(in_srgb,var(--fy-amber)_34%,transparent)] bg-[var(--fy-amber-bg)] text-[var(--fy-amber)]",
-      };
-    }
-    return {
-      label: "Step 3 of 3",
-      cls: "border-[color-mix(in_srgb,var(--fy-600)_32%,transparent)] bg-[var(--fy-soft)] text-[var(--fy-text)]",
-    };
-  }
+const ROLE_MAX_WORKFLOW_STEP = {
+  Verifier: 2,
+  Partner: 3,
+  MD: 4,
+};
 
+function getWorkflowHeaderBadge(stageMeta, viewerRole = "Admin") {
+  const maxStep = ROLE_MAX_WORKFLOW_STEP[viewerRole] ?? 5;
   if (stageMeta.stage === APPROVAL_STAGES.VERIFIER_SCHEDULED) {
     return {
-      label: "Step 1 of 5",
+      label: `Step 1 of ${maxStep}`,
       cls: "border-transparent bg-[#e0f2fe] text-[#0369a1] dark:bg-[#102d40] dark:text-[#7dd3fc]",
     };
   }
@@ -169,16 +145,16 @@ function getWorkflowHeaderBadge(stageMeta, viewerRole = "Admin") {
     [APPROVAL_STAGES.ACCOUNTS_DECLINED]: { step: 5, declined: true },
   };
   const current = stages[stageMeta.stage];
-  if (current) {
+  if (current && current.step <= maxStep) {
     return {
-      label: `Step ${current.step} of 5`,
+      label: `Step ${current.step} of ${maxStep}`,
       cls: current.declined
         ? "border-[color-mix(in_srgb,var(--fy-rose)_34%,transparent)] bg-[var(--fy-rose-bg)] text-[var(--fy-rose)]"
         : "border-[color-mix(in_srgb,var(--fy-amber)_34%,transparent)] bg-[var(--fy-amber-bg)] text-[var(--fy-amber)]",
     };
   }
   return {
-    label: "Step 5 of 5",
+    label: `Step ${maxStep} of ${maxStep}`,
     cls: "border-[color-mix(in_srgb,var(--fy-600)_32%,transparent)] bg-[var(--fy-soft)] text-[var(--fy-text)]",
   };
 }
@@ -236,28 +212,30 @@ function getNodeVisual(step) {
   };
 }
 
-function escapeCsv(val) {
-  const s = String(val ?? "");
-  return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-}
-
 /**
  * Full-page Incentive detail workspace replacing the table view when a record row is clicked.
  */
+const DETAIL_TAB_INITIAL_V = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.07, delayChildren: 0.22 } },
+  exit: viewV.exit,
+};
+
 export function IncentiveDetailView({
   record,
   workspaceUsers = [],
   currentUser,
   initialTab = "allocations",
   onBack,
-  onExportSuccess,
 }) {
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [hasSwitchedTab, setHasSwitchedTab] = useState(false);
   const [prevRecordKey, setPrevRecordKey] = useState(`${record?.id ?? ""}:${initialTab}`);
   const currentRecordKey = `${record?.id ?? ""}:${initialTab}`;
   if (prevRecordKey !== currentRecordKey) {
     setPrevRecordKey(currentRecordKey);
     setActiveTab(initialTab);
+    setHasSwitchedTab(false);
   }
 
   const allocs = Array.isArray(record?.allocations) ? record.allocations : [];
@@ -278,28 +256,38 @@ export function IncentiveDetailView({
     }))
     .filter((step) => step.state !== "waiting" && step.state !== "halted")
     .reverse();
-  const statusMeta = STATUS_META[record?.state ?? stageMeta.state] ?? STATUS_META.paid;
   const viewerRole = currentUser?.role || "Admin";
-  const showPendingRole = viewerRole === "Admin" || viewerRole === "User";
+  const isPayoutViewer = PAYOUT_STATUS_ROLES.has(viewerRole);
+  const isApprovedViewer = isApprovedForRole(record, viewerRole);
   const isPendingStage = stageMeta.state === "pending" || stageMeta.state === "eligible";
   const isPendingWithAccounts = stageMeta.stage === APPROVAL_STAGES.ACCOUNTS_PENDING;
+  const statusMeta = isApprovedViewer
+    ? STATUS_META.paid
+    : STATUS_META[record?.state ?? stageMeta.state] ?? STATUS_META.paid;
+  const showPendingRole = viewerRole === "Admin" || viewerRole === "User";
   const displayStatusLabel = record?.approval
-    ? isPendingWithAccounts && (showPendingRole || viewerRole === "Accounts")
-      ? "Unpaid"
-      : isPendingStage && viewerRole === "Accounts"
+    ? isApprovedViewer
+      ? "Approved"
+      : isPayoutViewer && (isPendingWithAccounts || (isPendingStage && viewerRole === "Accounts"))
         ? "Unpaid"
-        : isPendingStage && !showPendingRole
-          ? "Pending"
-          : stageMeta.label
-    : statusMeta.label;
+        : isPayoutViewer && stageMeta.state === "paid"
+          ? "Paid"
+          : isPendingStage && !showPendingRole
+            ? "Pending"
+            : stageMeta.label
+    : !isPayoutViewer && statusMeta.label === "Paid"
+      ? "Approved"
+      : statusMeta.label;
   const BannerIcon = statusMeta.Icon;
 
   const totalPrincipal = Number(record?.disbursedAmount || 0);
   const totalReward = Number(record?.rewardAmount || 0);
-  const baseRatePct = Number(record?.ratePct ?? (isDailyInt ? 2.5 : 0.05));
+  const baseRatePct = Number(
+    record?.ratePct ?? (isDailyInt ? 2.5 : getDefaultRatePctForType(record?.incentiveType))
+  );
   const rateBadge = isDailyInt
     ? `${baseRatePct.toFixed(1)}% Int`
-    : `${baseRatePct.toFixed(2)}%`;
+    : `${formatRatePctValue(baseRatePct)}%`;
 
   const computedAllocations = allocs.map((alloc, idx) => {
     const principal = Number(alloc.principal || 0);
@@ -332,11 +320,6 @@ export function IncentiveDetailView({
   );
   const totalDaysAll = computedAllocations.reduce((sum, a) => sum + a.noOfDays, 0);
 
-  const companiesList = computedAllocations
-    .map((a) => a.company)
-    .filter(Boolean)
-    .join(", ");
-
   const tabs = [
     {
       id: "allocations",
@@ -350,98 +333,36 @@ export function IncentiveDetailView({
     },
   ];
 
-  const handleExport = () => {
-    const header = isDailyInt
-      ? [
-          "Client Name",
-          "Recipient",
-          "Partner",
-          "Disbursed Date",
-          "Incentive Type",
-          "Month",
-          "Status",
-          "Share #",
-          "Company",
-          "Principal (INR)",
-          "Daily Interest (INR)",
-          "No. of Days",
-          "Tier Rate (%)",
-          "Share Reward (INR)",
-        ]
-      : [
-          "Client Name",
-          "Recipient",
-          "Partner",
-          "Disbursed Date",
-          "Incentive Type",
-          "Status",
-          "Share #",
-          "Company",
-          "Principal (INR)",
-          "Rate (%)",
-          "Share Reward (INR)",
-        ];
-
-    const lines = [
-      header.map(escapeCsv).join(","),
-      ...computedAllocations.map((a) =>
-        (isDailyInt
-          ? [
-              record?.clientName || "",
-              record?.recipient || "",
-              record?.partner || "",
-              record?.disbursedDate || "",
-              record?.incentiveType || "",
-              record?.dailyIntMonth || "",
-              displayStatusLabel,
-              a.rowNo,
-              a.company || "",
-              a.principal,
-              a.dailyInterest,
-              a.noOfDays,
-              a.tierRate.toFixed(1),
-              a.shareReward,
-            ]
-          : [
-              record?.clientName || "",
-              record?.recipient || "",
-              record?.partner || "",
-              record?.disbursedDate || "",
-              record?.incentiveType || "",
-              displayStatusLabel,
-              a.rowNo,
-              a.company || "",
-              a.principal,
-              baseRatePct.toFixed(2),
-              a.shareReward,
-            ]
-        )
-          .map(escapeCsv)
-          .join(",")
-      ),
-    ];
-
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const slugName = String(record?.clientName || record?.recipient || "incentive")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `incentive-${slugName || "record"}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    onExportSuccess?.({
-      variant: "success",
-      title: "Export ready",
-      description: `Exported ${record?.clientName || "incentive"} breakdown to CSV.`,
-    });
-  };
-
   const headerTitle = record?.clientName || record?.recipient || "Incentive Record";
+
+  const bannerSummary = (() => {
+    const stage = stageMeta.stage;
+    if (stage === APPROVAL_STAGES.VERIFIER_SCHEDULED) {
+      return { title: "Scheduled", amountLabel: "Incentive amount" };
+    }
+    const declinedTitles = {
+      [APPROVAL_STAGES.VERIFIER_DECLINED]: "Verifier Declined",
+      [APPROVAL_STAGES.PARTNER_DECLINED]: "Partner Declined",
+      [APPROVAL_STAGES.MD_DECLINED]: "MD Declined",
+      [APPROVAL_STAGES.ACCOUNTS_DECLINED]: "Accounts Declined",
+    };
+    if (declinedTitles[stage]) {
+      return { title: declinedTitles[stage], amountLabel: "Incentive amount" };
+    }
+    if (isApprovedViewer) {
+      return { title: `${viewerRole} Confirmed`, amountLabel: "Settled amount" };
+    }
+    if (!record?.approval || stageMeta.state === "paid") {
+      return { title: "Accounts Confirmed", amountLabel: "Settled amount" };
+    }
+    const pendingTitles = {
+      [APPROVAL_STAGES.VERIFIER_PENDING]: { title: "Awaiting Verifier", amountLabel: "Incentive amount" },
+      [APPROVAL_STAGES.PARTNER_PENDING]: { title: "Verifier Confirmed", amountLabel: "Settled amount" },
+      [APPROVAL_STAGES.MD_PENDING]: { title: "Partner Confirmed", amountLabel: "Settled amount" },
+      [APPROVAL_STAGES.ACCOUNTS_PENDING]: { title: "MD Confirmed", amountLabel: "Settled amount" },
+    };
+    return pendingTitles[stage] || { title: stageMeta.label, amountLabel: "Incentive amount" };
+  })();
 
   return (
     <>
@@ -479,6 +400,13 @@ export function IncentiveDetailView({
           <span aria-hidden="true" className={`size-1.5 rounded-full ${statusMeta.dot}`} />
           {displayStatusLabel}
         </span>
+
+        {isEditedByVerifier(record) ? (
+          <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--fy-600)_32%,transparent)] bg-[var(--fy-soft)] px-2.5 py-0.5 text-[11.5px] font-semibold leading-snug text-[var(--fy-text)]">
+            <Pencil className="size-3 shrink-0" strokeWidth={2} />
+            <span>{formatVerifierEditBadge(record)}</span>
+          </span>
+        ) : null}
       </motion.div>
 
       {/* Sub-tabs Bar */}
@@ -497,7 +425,10 @@ export function IncentiveDetailView({
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                setHasSwitchedTab(true);
+                setActiveTab(tab.id);
+              }}
               className={`fy-focus relative inline-flex shrink-0 items-center gap-2 border-b-2 pb-3 pt-1 text-[13.5px] transition-colors ${
                 active
                   ? "border-[var(--fy-700)] font-semibold text-foreground"
@@ -515,7 +446,7 @@ export function IncentiveDetailView({
       {activeTab === "allocations" ? (
       <motion.div
         key="tab-allocations"
-        variants={viewV}
+        variants={hasSwitchedTab ? viewV : DETAIL_TAB_INITIAL_V}
         initial="hidden"
         animate="show"
         exit="exit"
@@ -526,62 +457,37 @@ export function IncentiveDetailView({
           <RiseTitle
             text={headerTitle}
             id="fy-h-incentive"
+            delay={hasSwitchedTab ? 0.05 : 0.2}
             className="text-[22px] font-semibold leading-[1.15] tracking-[-0.025em] sm:text-[24px] xl:text-[26px] 2xl:text-[27px]"
           />
           <motion.p variants={fileV} className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-muted-foreground sm:text-[13.5px]">
-            <span>{record?.incentiveType || "Fresh - Own"}</span>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span>Recipient</span>
-              <span className="font-medium text-foreground">{record?.recipient || "—"}</span>
+            <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11.5px] font-semibold ${getIncentiveTypeBadgeClass(record?.incentiveType || "Fresh - Own")}`}>
+              {record?.incentiveType || "Fresh - Own"}
             </span>
             <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span>Partner</span>
-              <span className="font-medium text-foreground">{record?.partner || "—"}</span>
-            </span>
+            <span className="font-medium text-foreground">{record?.recipient || "—"}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-medium text-foreground">{record?.partner || "—"}</span>
           </motion.p>
         </div>
-        <motion.div
-          variants={fileV}
-          className="flex w-full flex-wrap gap-3 sm:w-auto [&>*]:flex-1 sm:[&>*]:flex-none"
-        >
-          <Magnetic
-            className="fy-primary h-9 px-4 text-[13px] sm:h-9.5 sm:px-4 sm:text-[13.5px] 2xl:h-10 2xl:px-4.5"
-            onClick={handleExport}
-          >
-            <Download className="size-3.5" strokeWidth={2} />
-            <span>Export</span>
-          </Magnetic>
-        </motion.div>
       </div>
 
-      {/* Status & Allocation Callout Banner */}
+      {/* Status Callout Banner */}
       <motion.section
         variants={cardV}
-        className={`mb-4 flex items-start gap-3.5 rounded-[20px] border px-4 py-3.5 shadow-[var(--fy-shadow)] sm:mb-5 sm:px-5 sm:py-4 ${statusMeta.bannerCls}`}
+        className={`mb-4 flex items-center gap-3.5 rounded-[20px] border px-4 py-3.5 shadow-[var(--fy-shadow)] sm:mb-5 sm:px-5 sm:py-4 ${statusMeta.bannerCls}`}
       >
         <span
           className={`grid size-9 flex-none place-items-center rounded-xl shadow-xs ${statusMeta.iconWrapCls}`}
         >
           <BannerIcon className="size-4.5" strokeWidth={2} />
         </span>
-        <div className="min-w-0 flex-1">
-          <p className={`text-[11px] font-bold uppercase tracking-[0.06em] ${statusMeta.eyebrowCls}`}>
-            {stageMeta.eyebrow} · {record?.incentiveType || "Fresh - Own"}
-          </p>
-          <p className="mt-0.5 text-[14px] font-semibold tracking-[-0.01em] text-foreground">
-            {record?.recipient || "Member"} ({companiesList || "Allocated Lender"})
-          </p>
-          <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
-            Total principal of {formatINR(totalPrincipal)} disbursed on{" "}
-            {formatDisplayDate(record?.disbursedDate)} via partner{" "}
-            <span className="font-medium text-foreground">{record?.partner || "—"}</span>, yielding{" "}
-            <span className="font-semibold text-[var(--fy-text)]">{formatINR(totalReward)}</span>{" "}
-            across {computedAllocations.length}{" "}
-            {computedAllocations.length === 1 ? "company share" : "company shares"}.
-          </p>
-        </div>
+        <p className="min-w-0 flex-1 text-[13.5px] font-semibold tracking-[-0.01em] text-foreground sm:text-[14.5px]">
+          <span className={`font-bold ${statusMeta.eyebrowCls}`}>{bannerSummary.title}</span>{" "}
+          <span className="tabular-nums text-foreground/85">
+            ({bannerSummary.amountLabel} : {formatINR(totalReward)})
+          </span>
+        </p>
       </motion.section>
 
       {/* 4 KPI Summary Cards — clean StatCard typography */}
@@ -626,7 +532,7 @@ export function IncentiveDetailView({
               {card.title}
             </h2>
 
-            <p className="mb-1.5 mt-auto truncate pt-2 text-[18px] font-medium leading-tight tracking-[-0.025em] tabular-nums text-foreground sm:text-[24px] xl:text-[26px]">
+            <p className="mb-1.5 mt-auto truncate pt-2 text-[clamp(15px,4.2vw,18px)] font-medium leading-tight tracking-[-0.025em] tabular-nums text-foreground sm:text-[22px] xl:text-[26px]">
               {card.value}
             </p>
 
@@ -660,7 +566,7 @@ export function IncentiveDetailView({
                 <h2 className="text-[15.5px] font-semibold tracking-[-0.015em] text-foreground">
                   Share Allocations
                 </h2>
-                <p className="truncate text-[12.5px] text-muted-foreground">
+                <p className="hidden text-[12.5px] text-muted-foreground sm:block sm:truncate">
                   {isDailyInt
                     ? "Lender split with daily interest accrual, price-tier slabs, and computed incentive reward."
                     : "Lender-wise principal allocation, percentage, and applied commission tier."}
@@ -687,7 +593,7 @@ export function IncentiveDetailView({
                       {alloc.sharePct}% share
                     </span>
                     <span className="inline-flex h-5 items-center rounded-full bg-[var(--fy-soft)] px-2 text-[10.5px] font-semibold tabular-nums text-[var(--fy-text)]">
-                      {isDailyInt ? `${alloc.tierRate.toFixed(1)}% Int` : `${baseRatePct.toFixed(2)}%`}
+                      {isDailyInt ? `${alloc.tierRate.toFixed(1)}% Int` : `${formatRatePctValue(baseRatePct)}%`}
                     </span>
                   </div>
                 </div>
@@ -798,7 +704,7 @@ export function IncentiveDetailView({
                   ) : (
                     <TableCell className="text-right">
                       <span className="inline-flex h-5 items-center rounded-full bg-[var(--fy-soft)] px-2 text-[11px] font-semibold tabular-nums text-[var(--fy-text)]">
-                        {baseRatePct.toFixed(2)}%
+                        {formatRatePctValue(baseRatePct)}%
                       </span>
                     </TableCell>
                   )}
@@ -847,7 +753,7 @@ export function IncentiveDetailView({
       ) : (
         <motion.div
           key="tab-status"
-          variants={viewV}
+          variants={hasSwitchedTab ? viewV : DETAIL_TAB_INITIAL_V}
           initial="hidden"
           animate="show"
           exit="exit"
@@ -878,9 +784,9 @@ export function IncentiveDetailView({
               </div>
             </div>
 
-            <div className="px-5 py-7 sm:px-10 sm:py-8 lg:px-14">
+            <div className="fy-scroll overflow-x-auto px-2.5 py-4 sm:px-6 sm:py-8 lg:px-10">
               <div
-                className={`mx-auto flex w-full flex-col items-center justify-between gap-4 sm:flex-row sm:items-start sm:gap-0 ${
+                className={`mx-auto flex w-full flex-row items-start justify-between gap-0 sm:min-w-fit ${
                   workflowTimeline.length <= 2
                     ? "sm:max-w-[480px]"
                     : workflowTimeline.length === 3
@@ -903,56 +809,48 @@ export function IncentiveDetailView({
                   return (
                     <div
                       key={step.key}
-                      className={`flex flex-col items-center sm:flex-row sm:items-start ${idx < workflowTimeline.length - 1 ? "w-full sm:flex-1" : "sm:flex-none"}`}
+                      className={`flex flex-row items-start ${idx < workflowTimeline.length - 1 ? "min-w-0 flex-1" : "flex-none"}`}
                     >
-                      <div className="flex min-w-[120px] flex-col items-center text-center sm:min-w-[140px]">
+                      <div className="flex w-[48px] shrink-0 flex-col items-center text-center sm:w-auto sm:min-w-[104px] md:min-w-[120px] lg:min-w-[140px]">
                         <WorkflowNodeHoverTrigger step={step} stepMeta={stepMeta}>
                           <span
-                            className={`grid size-[52px] flex-none place-items-center rounded-full transition-shadow ${visual.circleCls}`}
+                            className={`grid size-8 flex-none place-items-center rounded-full transition-shadow sm:size-[52px] ${visual.circleCls}`}
                           >
-                            <NodeIcon className="size-5.5" strokeWidth={visual.strokeWidth} />
+                            <NodeIcon className="size-3.5 sm:size-5.5" strokeWidth={visual.strokeWidth} />
                           </span>
                         </WorkflowNodeHoverTrigger>
 
-                        <p className="mt-3 max-w-[170px] truncate text-[14px] font-semibold tracking-[-0.01em] text-foreground">
+                        <p className="mt-1.5 w-full truncate text-[10px] font-semibold leading-tight tracking-[-0.01em] text-foreground sm:mt-3 sm:max-w-[150px] sm:text-[13px] sm:leading-normal lg:max-w-[170px] lg:text-[14px]">
                           {step.actorName}
                         </p>
-                        <p className={`mt-0.5 text-[12px] font-medium ${visual.roleCls}`}>
+                        <p className={`mt-0.5 max-w-full truncate text-[9px] font-medium sm:text-[12px] ${visual.roleCls}`}>
                           {step.role}
                         </p>
                       </div>
 
                       {idx < workflowTimeline.length - 1 ? (
-                        <>
-                          {/* Horizontal Arrow Connector (Desktop / Tablet) */}
-                          <div
-                            aria-hidden="true"
-                            className="hidden flex-1 items-center px-3 sm:flex sm:h-[52px] md:px-6"
-                          >
-                            <div className="relative flex w-full items-center">
-                              <span
-                                className={`h-[1.5px] flex-1 transition-colors ${
-                                  arrowActive
-                                    ? "bg-[color-mix(in_srgb,var(--fy-600)_42%,var(--border))]"
-                                    : "bg-border"
-                                }`}
-                              />
-                              <ChevronRight
-                                className={`-ml-2 size-4 flex-none transition-colors ${
-                                  arrowActive
-                                    ? "text-[var(--fy-text)]"
-                                    : "text-muted-foreground/65"
-                                }`}
-                                strokeWidth={1.8}
-                              />
-                            </div>
+                        <div
+                          aria-hidden="true"
+                          className="flex h-8 min-w-3 flex-1 items-center px-0.5 sm:h-[52px] sm:px-1.5 md:px-3 xl:px-5"
+                        >
+                          <div className="relative flex w-full items-center">
+                            <span
+                              className={`h-[1.5px] min-w-[4px] flex-1 transition-colors ${
+                                arrowActive
+                                  ? "bg-[color-mix(in_srgb,var(--fy-600)_42%,var(--border))]"
+                                  : "bg-border"
+                              }`}
+                            />
+                            <ChevronRight
+                              className={`-ml-1.5 size-3 flex-none transition-colors sm:-ml-2 sm:size-4 ${
+                                arrowActive
+                                  ? "text-[var(--fy-text)]"
+                                  : "text-muted-foreground/65"
+                              }`}
+                              strokeWidth={1.8}
+                            />
                           </div>
-
-                          {/* Vertical Arrow Connector (Mobile) */}
-                          <div aria-hidden="true" className="my-2 flex justify-center sm:hidden">
-                            <ArrowDown className="size-4 text-muted-foreground/70" strokeWidth={1.8} />
-                          </div>
-                        </>
+                        </div>
                       ) : null}
                     </div>
                   );
@@ -976,7 +874,7 @@ export function IncentiveDetailView({
                     Approval History
                   </h3>
                   <p className="text-[12px] text-muted-foreground">
-                    Timestamps and reviewer notes from each approval stage.
+                    Timestamps and status from each approval stage.
                   </p>
                 </div>
               </div>
@@ -1038,29 +936,31 @@ export function IncentiveDetailView({
                     step.key === "admin"
                       ? ""
                       : formatApprovalDateTime(responseTimestamp).replace(" · ", " | ");
-                  const comment =
-                    step.note ||
-                    (isPending
-                      ? "Pending review..."
-                      : step.key === "admin"
-                        ? step.description
-                        : "No comment provided.");
+                  const isActionStamped =
+                    step.key !== "admin" && !isPending && Boolean(respondedTime);
 
                   return (
                     <div key={step.key} className="relative grid grid-cols-[32px_minmax(0,1fr)] items-stretch gap-3 sm:grid-cols-[40px_minmax(0,1fr)] sm:gap-4">
                       {idx < historyTimeline.length - 1 ? (
                         <span aria-hidden="true" className="absolute bottom-[-12px] left-4 top-8 w-px bg-border sm:left-5 sm:top-10" />
                       ) : null}
-                      <span className={`z-10 mt-5 grid size-8 place-items-center rounded-full border text-[11px] font-semibold tabular-nums sm:mt-6 sm:size-10 ${isPending ? "border-[color-mix(in_srgb,var(--fy-amber)_38%,var(--border))] bg-[var(--fy-amber-bg)] text-[var(--fy-amber)]" : isRejected ? "border-[color-mix(in_srgb,var(--fy-rose)_28%,var(--border))] bg-[var(--fy-rose-bg)] text-[var(--fy-rose)]" : "border-[color-mix(in_srgb,var(--fy-600)_28%,var(--border))] bg-[var(--fy-soft)] text-[var(--fy-text)]"}`}>
+                      <span className={`z-10 mt-5 grid size-8 place-items-center rounded-full border text-[11px] font-semibold tabular-nums sm:mt-4 sm:size-10 ${isPending ? "border-[color-mix(in_srgb,var(--fy-amber)_38%,var(--border))] bg-[var(--fy-amber-bg)] text-[var(--fy-amber)]" : isRejected ? "border-[color-mix(in_srgb,var(--fy-rose)_28%,var(--border))] bg-[var(--fy-rose-bg)] text-[var(--fy-rose)]" : "border-[color-mix(in_srgb,var(--fy-600)_28%,var(--border))] bg-[var(--fy-soft)] text-[var(--fy-text)]"}`}>
                         {Number(step.stepNo)}
                       </span>
-                      <article className={`min-w-0 rounded-xl border p-3.5 sm:p-4 ${stepCardStyle}`}>
+                      <article className={`min-w-0 rounded-xl border p-3 sm:p-4 ${stepCardStyle}`}>
                         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-                          <p className="text-[13px] font-semibold text-foreground">
-                            {step.actorName} <span className="font-normal text-muted-foreground">({step.role})</span>
+                          <p className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-foreground">
+                            <span>{step.actorName}</span>
+                            <span className="font-normal text-muted-foreground">({step.role})</span>
+                            {step.key === "verifier" && isEditedByVerifier(record) ? (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[color-mix(in_srgb,var(--fy-600)_32%,transparent)] bg-[var(--fy-soft)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--fy-text)]">
+                                <Pencil className="size-2.5" strokeWidth={2.2} />
+                                Edited
+                              </span>
+                            ) : null}
                           </p>
-                          {receivedTime ? (
-                            <p className="text-left text-[11px] text-muted-foreground sm:text-right">
+                          {receivedTime && !isActionStamped ? (
+                            <p className="hidden text-right text-[11px] text-muted-foreground sm:block">
                               {step.key === "admin" ? "Created: " : "Received: "}
                               <time dateTime={step.receivedAt || record?.approval?.createdAt}>
                                 {receivedTime}
@@ -1068,22 +968,44 @@ export function IncentiveDetailView({
                             </p>
                           ) : null}
                         </div>
-                        <div className="mt-2 rounded-lg border border-border/80 bg-card px-3 py-2">
-                          <p className="text-[9.5px] font-semibold uppercase tracking-wide text-muted-foreground">Comment</p>
-                          <p className="mt-0.5 text-[12px] leading-relaxed text-foreground">{comment}</p>
-                        </div>
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                          <p className={`flex items-center gap-1.5 text-[10px] font-semibold ${statusColor}`}>
-                            <span aria-hidden="true" className={`size-1.5 rounded-full ${statusDot}`} />
-                            {statusLabel}
-                          </p>
-                          {respondedTime ? (
-                            <p className="text-[11px] text-muted-foreground">
-                              Respond:{" "}
-                              <time dateTime={responseTimestamp}>{respondedTime}</time>
+                        {isActionStamped ? (
+                          <>
+                            <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums sm:text-[12px]">
+                              <span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${statusDot}`} />
+                              <span className={`font-semibold ${statusColor}`}>
+                                {isRejected ? "Declined at:" : "Approved at:"}
+                              </span>
+                              <time dateTime={responseTimestamp} className="font-medium text-muted-foreground">
+                                {respondedTime}
+                              </time>
                             </p>
-                          ) : null}
-                        </div>
+                            {receivedTime ? (
+                              <p className="mt-1 text-[10.5px] tabular-nums text-muted-foreground sm:text-[11px]">
+                                Received at:{" "}
+                                <time dateTime={step.receivedAt || record?.approval?.createdAt}>
+                                  {receivedTime}
+                                </time>
+                              </p>
+                            ) : null}
+                          </>
+                        ) : (
+                          <>
+                            <div className="mt-2 flex items-center justify-between gap-1.5 sm:mt-2.5 sm:flex-wrap sm:gap-2">
+                              <p className={`flex shrink-0 items-center gap-1.5 text-[10px] font-semibold ${statusColor}`}>
+                                <span aria-hidden="true" className={`size-1.5 rounded-full ${statusDot}`} />
+                                {statusLabel}
+                              </p>
+                            </div>
+                            {receivedTime ? (
+                              <p className="mt-1 text-[10.5px] tabular-nums text-muted-foreground sm:hidden">
+                                {step.key === "admin" ? "Created: " : "Received: "}
+                                <time dateTime={step.receivedAt || record?.approval?.createdAt}>
+                                  {receivedTime}
+                                </time>
+                              </p>
+                            ) : null}
+                          </>
+                        )}
                       </article>
                     </div>
                   );

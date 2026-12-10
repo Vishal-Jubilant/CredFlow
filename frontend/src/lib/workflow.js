@@ -1,10 +1,80 @@
-const INCENTIVES_STORAGE_KEY = "credflow.incentives.v1";
-const NOTIFICATIONS_STORAGE_KEY = "credflow.notifications.v1";
-const ADMIN_SETTINGS_STORAGE_KEY = "credflow.admin-settings.v1";
-const LEGACY_DEMO_INCENTIVE_IDS = new Set(["i1", "i2", "i3", "i4", "i5", "i6"]);
-const ADMIN_REQUESTS_CLEANUP_KEY = "credflow.admin-requests-cleanup.v1";
+const LEGACY_DEMO_STORAGE_KEYS = [
+  "credflow.incentives.v1",
+  "credflow.notifications.v1",
+  "credflow.admin-settings.v1",
+  "credflow.admin-requests-cleanup.v1",
+  "credflow.users.v1",
+  "credflow.session.v1",
+];
+
+/** Removes any stale legacy browser storage from before PostgreSQL backend integration. */
+export function clearLegacyDemoStorage() {
+  if (typeof window === "undefined") return;
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    try {
+      for (const key of LEGACY_DEMO_STORAGE_KEYS) {
+        storage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage access errors in restricted contexts.
+    }
+  }
+}
 
 export const DAILY_INT_TYPE = "Daily Int";
+
+export const COMPANY_CODES = ["JC", "SCS", "AS", "ACE", "ASE", "SCE", "SN", "RE"];
+
+export const INCENTIVE_TYPES = [
+  { label: "Fresh - Own", rate: 0.05, dot: "bg-sky-400" },
+  { label: "Fresh - Partner", rate: 0.025, dot: "bg-sky-500" },
+  { label: "Ardent", rate: 0.06, dot: "bg-purple-400" },
+  { label: "Renewal", rate: 0.02, dot: "bg-amber-500" },
+  { label: DAILY_INT_TYPE, rate: 2.5, dot: "bg-emerald-500" },
+];
+
+const INCENTIVE_TYPE_BADGE_BY_LABEL = {
+  "Fresh - Own":
+    "bg-sky-500/12 text-sky-700 ring-1 ring-inset ring-sky-500/25 dark:bg-sky-500/20 dark:text-sky-300 dark:ring-sky-400/30",
+  "Fresh - Partner":
+    "bg-indigo-500/12 text-indigo-700 ring-1 ring-inset ring-indigo-500/25 dark:bg-indigo-500/20 dark:text-indigo-300 dark:ring-indigo-400/30",
+  Ardent:
+    "bg-purple-500/12 text-purple-700 ring-1 ring-inset ring-purple-500/25 dark:bg-purple-500/20 dark:text-purple-300 dark:ring-purple-400/30",
+  Renewal:
+    "bg-amber-500/12 text-amber-700 ring-1 ring-inset ring-amber-500/25 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-400/30",
+  [DAILY_INT_TYPE]:
+    "bg-teal-500/12 text-teal-700 ring-1 ring-inset ring-teal-500/25 dark:bg-teal-500/20 dark:text-teal-300 dark:ring-teal-400/30",
+};
+
+/** Returns color-coded badge classes for a given incentive type. */
+export function getIncentiveTypeBadgeClass(incentiveType) {
+  return (
+    INCENTIVE_TYPE_BADGE_BY_LABEL[incentiveType] ??
+    "bg-muted text-foreground/85"
+  );
+}
+
+export const DEFAULT_RATE_PCT_BY_TYPE = Object.fromEntries(
+  INCENTIVE_TYPES.map((t) => [t.label, t.rate])
+);
+
+export function getDefaultRatePctForType(incentiveType) {
+  return DEFAULT_RATE_PCT_BY_TYPE[incentiveType] ?? 0.05;
+}
+
+/**
+ * Formats an incentive percentage keeping at least 2 decimal places without
+ * rounding 3-decimal rates (such as 0.025%) to 2 places.
+ */
+export function formatRatePctValue(ratePct) {
+  const num = Number(ratePct);
+  if (!Number.isFinite(num)) return "0.00";
+  const rounded = Math.round(num * 10000) / 10000;
+  const str = String(rounded);
+  const dotIdx = str.indexOf(".");
+  if (dotIdx === -1) return rounded.toFixed(2);
+  return str.length - dotIdx - 1 < 2 ? rounded.toFixed(2) : str;
+}
 
 export function formatNumericDate(date) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
@@ -16,7 +86,6 @@ export function formatNumericDate(date) {
 export const VERIFIER_DISPATCH_MODES = {
   IMMEDIATELY: "immediately",
   AFTER_20_DAYS: "20_days",
-  NEXT_MONTH_FIRST: "next_month_first",
   MONTHWISE: "monthwise",
 };
 
@@ -24,17 +93,12 @@ export const VERIFIER_DISPATCH_OPTIONS = [
   {
     value: VERIFIER_DISPATCH_MODES.IMMEDIATELY,
     label: "Immediately",
-    desc: "Send to Verifier immediately when Save & Send Request is clicked.",
+    desc: "Send to Verifier immediately when Save is clicked.",
   },
   {
     value: VERIFIER_DISPATCH_MODES.MONTHWISE,
     label: "Monthwise",
     desc: "Send only the previous month's incentives to the Verifier on the selected day each month.",
-  },
-  {
-    value: VERIFIER_DISPATCH_MODES.NEXT_MONTH_FIRST,
-    label: "Monthly (1st of Next Month)",
-    desc: "Collect all incentives created this month and send on the 1st of next month.",
   },
 ];
 
@@ -46,118 +110,48 @@ export const DEFAULT_ADMIN_SETTINGS = {
   verifierDispatchDate: "",
 };
 
-function isValidDateOnly(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return false;
+function parseDispatchBaseDate(baseDateInput) {
+  if (baseDateInput instanceof Date) {
+    return Number.isNaN(baseDateInput.getTime()) ? new Date() : baseDateInput;
   }
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  return (
-    date.getFullYear() === year &&
-    date.getMonth() === month - 1 &&
-    date.getDate() === day
-  );
-}
-
-/** Loads Admin portal settings from localStorage with safe defaults. */
-export function loadAdminSettings() {
-  if (typeof window === "undefined") {
-    return { ...DEFAULT_ADMIN_SETTINGS };
+  const raw = String(baseDateInput || "").trim();
+  const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (ymd) {
+    return new Date(Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), 0, 0, 0, 0));
   }
-  try {
-    const raw = window.localStorage.getItem(ADMIN_SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_ADMIN_SETTINGS };
-    const parsed = JSON.parse(raw);
-    const storedMode =
-      parsed?.verifierDispatchMode === VERIFIER_DISPATCH_MODES.AFTER_20_DAYS
-        ? VERIFIER_DISPATCH_MODES.MONTHWISE
-        : parsed?.verifierDispatchMode;
-    return {
-      verifierDispatchMode: VALID_DISPATCH_MODES.has(storedMode)
-        ? storedMode
-        : DEFAULT_ADMIN_SETTINGS.verifierDispatchMode,
-      verifierDispatchDay:
-        Number.isInteger(parsed?.verifierDispatchDay) &&
-        parsed.verifierDispatchDay >= 1 &&
-        parsed.verifierDispatchDay <= 31
-          ? parsed.verifierDispatchDay
-          : DEFAULT_ADMIN_SETTINGS.verifierDispatchDay,
-      verifierDispatchDate: isValidDateOnly(parsed?.verifierDispatchDate)
-        ? parsed.verifierDispatchDate
-        : DEFAULT_ADMIN_SETTINGS.verifierDispatchDate,
-    };
-  } catch {
-    return { ...DEFAULT_ADMIN_SETTINGS };
+  const dmy = /^(\d{2})-(\d{2})-(\d{4})$/.exec(raw);
+  if (dmy) {
+    return new Date(Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]), 0, 0, 0, 0));
   }
-}
-
-/** Saves Admin portal settings to localStorage. */
-export function saveAdminSettings(settings) {
-  if (typeof window === "undefined") return;
-  try {
-    const storedMode =
-      settings?.verifierDispatchMode === VERIFIER_DISPATCH_MODES.AFTER_20_DAYS
-        ? VERIFIER_DISPATCH_MODES.MONTHWISE
-        : settings?.verifierDispatchMode;
-    const mode = VALID_DISPATCH_MODES.has(storedMode)
-      ? storedMode
-      : DEFAULT_ADMIN_SETTINGS.verifierDispatchMode;
-    const dispatchDay =
-      isValidDateOnly(settings?.verifierDispatchDate)
-        ? Number(settings.verifierDispatchDate.slice(-2))
-        : Number.isInteger(settings?.verifierDispatchDay) &&
-      settings.verifierDispatchDay >= 1 &&
-      settings.verifierDispatchDay <= 31
-          ? settings.verifierDispatchDay
-          : DEFAULT_ADMIN_SETTINGS.verifierDispatchDay;
-    const dispatchDate = isValidDateOnly(settings?.verifierDispatchDate)
-      ? settings.verifierDispatchDate
-      : DEFAULT_ADMIN_SETTINGS.verifierDispatchDate;
-    window.localStorage.setItem(
-      ADMIN_SETTINGS_STORAGE_KEY,
-      JSON.stringify({
-        verifierDispatchMode: mode,
-        verifierDispatchDay: dispatchDay,
-        verifierDispatchDate: dispatchDate,
-      })
-    );
-  } catch {
-    // Ignore storage access errors in restricted contexts.
+  if (raw) {
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
   }
+  const now = new Date();
+  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0));
 }
 
 /**
- * Computes the scheduled Verifier release ISO timestamp from creation time and dispatch mode.
+ * Computes the scheduled Verifier release ISO timestamp from the Disbursed Date and dispatch mode.
  * Returns null when requests should be sent immediately.
  */
-export function computeVerifierReleaseAt(mode, createdAt, dispatchDay = 1) {
+export function computeVerifierReleaseAt(mode, baseDateInput, dispatchDay = 1) {
   if (!mode || mode === VERIFIER_DISPATCH_MODES.IMMEDIATELY) {
     return null;
   }
-  const base = createdAt ? new Date(createdAt) : new Date();
-  const safeBase = Number.isNaN(base.getTime()) ? new Date() : base;
+  const safeBase = parseDispatchBaseDate(baseDateInput);
 
   if (mode === VERIFIER_DISPATCH_MODES.AFTER_20_DAYS) {
     return new Date(
-      safeBase.getFullYear(),
-      safeBase.getMonth(),
-      safeBase.getDate() + 20,
-      0,
-      0,
-      0,
-      0
-    ).toISOString();
-  }
-
-  if (mode === VERIFIER_DISPATCH_MODES.NEXT_MONTH_FIRST) {
-    return new Date(
-      safeBase.getFullYear(),
-      safeBase.getMonth() + 1,
-      1,
-      0,
-      0,
-      0,
-      0
+      Date.UTC(
+        safeBase.getUTCFullYear(),
+        safeBase.getUTCMonth(),
+        safeBase.getUTCDate() + 20,
+        0,
+        0,
+        0,
+        0
+      )
     ).toISOString();
   }
 
@@ -166,17 +160,11 @@ export function computeVerifierReleaseAt(mode, createdAt, dispatchDay = 1) {
       Number.isInteger(dispatchDay) && dispatchDay >= 1 && dispatchDay <= 31
         ? dispatchDay
         : DEFAULT_ADMIN_SETTINGS.verifierDispatchDay;
-    const year = safeBase.getFullYear();
-    const month = safeBase.getMonth() + 1;
-    const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
+    const year = safeBase.getUTCFullYear();
+    const month = safeBase.getUTCMonth() + 1;
+    const lastDayOfMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     return new Date(
-      year,
-      month,
-      Math.min(day, lastDayOfMonth),
-      0,
-      0,
-      0,
-      0
+      Date.UTC(year, month, Math.min(day, lastDayOfMonth), 0, 0, 0, 0)
     ).toISOString();
   }
 
@@ -229,6 +217,24 @@ export const APPROVAL_STAGES = {
 };
 
 /**
+ * Returns true when Verifier modified company allocations on the request.
+ */
+export function isEditedByVerifier(record) {
+  return Boolean(record?.approval?.verifierEdit);
+}
+
+/**
+ * Formats the Verifier edit indicator badge including date and time when present.
+ */
+export function formatVerifierEditBadge(record) {
+  const editedAt = record?.approval?.verifierEdit?.at;
+  if (!editedAt) return "Edited by Verifier";
+  const formatted = formatApprovalDateTime(editedAt);
+  if (!formatted) return "Edited by Verifier";
+  return `Edited by Verifier on ${formatted.replace(" · ", " at ")}`;
+}
+
+/**
  * Formats an ISO timestamp into a compact relative time label (e.g. "Just now", "5m", "2h").
  */
 export function formatRelativeTime(isoDate) {
@@ -243,37 +249,25 @@ export function formatRelativeTime(isoDate) {
 }
 
 /**
- * Normalizes any incentive record so seeded or legacy records always carry valid approval metadata.
+ * Normalizes an incentive record so missing approval metadata carries valid defaults.
  */
 export function normalizeIncentiveRecord(item) {
   if (!item || typeof item !== "object") return item;
   if (item.approval && typeof item.approval === "object" && item.approval.stage) {
-    const normalized =
-      item.approval.flowVersion !== 2
-        ? {
-            ...item,
-            approval: {
-              ...item.approval,
-              stage:
-                item.approval.stage === APPROVAL_STAGES.PARTNER_PENDING
-                  ? APPROVAL_STAGES.VERIFIER_PENDING
-                  : item.approval.stage,
-              flowVersion: 2,
-            },
-          }
-        : item;
-
-    if (
-      normalized.id === "i3" &&
-      normalized.incentiveType === DAILY_INT_TYPE &&
-      normalized.ratePct === 5 &&
-      normalized.rewardAmount === 600 &&
-      normalized.allocations?.[0]?.dailyInterest === 600 &&
-      normalized.allocations?.[0]?.noOfDays === 20
-    ) {
-      return { ...normalized, ratePct: 7.5, rewardAmount: 900 };
+    if (item.approval.flowVersion !== 2) {
+      return {
+        ...item,
+        approval: {
+          ...item.approval,
+          stage:
+            item.approval.stage === APPROVAL_STAGES.PARTNER_PENDING
+              ? APPROVAL_STAGES.VERIFIER_PENDING
+              : item.approval.stage,
+          flowVersion: 2,
+        },
+      };
     }
-    return normalized;
+    return item;
   }
 
   const ts = item.disbursedDate ? `${item.disbursedDate}T10:00:00.000Z` : new Date().toISOString();
@@ -284,7 +278,7 @@ export function normalizeIncentiveRecord(item) {
     approval: {
       flowVersion: 2,
       stage: isPaid ? APPROVAL_STAGES.MD_APPROVED : APPROVAL_STAGES.VERIFIER_PENDING,
-      createdBy: { id: "u-admin-1", name: "Noah Castell", empCode: "EMP001" },
+      createdBy: { id: null, name: "Admin", empCode: "" },
       createdAt: ts,
       partnerTarget: { id: null, name: item.partner || "", empCode: "" },
       verifierAction: isPaid
@@ -315,69 +309,6 @@ export function normalizeIncentiveRecord(item) {
   };
 }
 
-function wasCreatedByAdmin(item, workspaceUsers) {
-  const creator = item?.approval?.createdBy;
-  if (!creator) return false;
-  if (creator.role === "Admin") return true;
-
-  const admins = workspaceUsers.filter((user) => user?.role === "Admin");
-  return admins.some((admin) => {
-    const sameId = creator.id && admin.id && creator.id === admin.id;
-    const creatorName = creator.name?.trim().toLowerCase();
-    const adminName = admin.name?.trim().toLowerCase();
-    return sameId || (creatorName && adminName && creatorName === adminName);
-  });
-}
-
-export function loadIncentives(seedList, workspaceUsers = []) {
-  const normalizedSeed = seedList.map(normalizeIncentiveRecord);
-  if (typeof window === "undefined") return normalizedSeed;
-
-  try {
-    const raw = window.localStorage.getItem(INCENTIVES_STORAGE_KEY);
-    if (!raw) {
-      window.localStorage.setItem(INCENTIVES_STORAGE_KEY, JSON.stringify(normalizedSeed));
-      window.localStorage.setItem(ADMIN_REQUESTS_CLEANUP_KEY, "done");
-      return normalizedSeed;
-    }
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return normalizedSeed;
-    const savedIncentives = parsed.filter(
-      (item) => !LEGACY_DEMO_INCENTIVE_IDS.has(item?.id)
-    ).map(normalizeIncentiveRecord);
-
-    if (window.localStorage.getItem(ADMIN_REQUESTS_CLEANUP_KEY) !== "done") {
-      const removedIds = new Set(
-        savedIncentives.filter((item) => wasCreatedByAdmin(item, workspaceUsers)).map((item) => item.id)
-      );
-      const remainingIncentives = savedIncentives.filter((item) => !removedIds.has(item.id));
-      window.localStorage.setItem(INCENTIVES_STORAGE_KEY, JSON.stringify(remainingIncentives));
-      const remainingNotifications = loadNotifications().filter(
-        (notification) => !removedIds.has(notification.incentiveId)
-      );
-      saveNotifications(remainingNotifications);
-      window.localStorage.setItem(ADMIN_REQUESTS_CLEANUP_KEY, "done");
-      return remainingIncentives;
-    }
-
-    if (savedIncentives.length !== parsed.length) {
-      window.localStorage.setItem(INCENTIVES_STORAGE_KEY, JSON.stringify(savedIncentives));
-    }
-    return savedIncentives;
-  } catch {
-    return normalizedSeed;
-  }
-}
-
-export function saveIncentives(list) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(INCENTIVES_STORAGE_KEY, JSON.stringify(list));
-  } catch {
-    // Ignore storage access errors in restricted contexts.
-  }
-}
-
 function isIncomingRequestNotification(note) {
   if (!note || typeof note !== "object") return false;
   if (note.view !== "request") return false;
@@ -389,27 +320,6 @@ function isIncomingRequestNotification(note) {
     return false;
   }
   return true;
-}
-
-export function loadNotifications() {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(NOTIFICATIONS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter(isIncomingRequestNotification) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveNotifications(list) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(list));
-  } catch {
-    // Ignore storage access errors in restricted contexts.
-  }
 }
 
 /**
@@ -534,6 +444,25 @@ export function getIncentiveActionForUser(record, user) {
   return actionName && userName && actionName === userName ? action : null;
 }
 
+const ACCOUNTS_INCENTIVE_STAGES = new Set([
+  APPROVAL_STAGES.ACCOUNTS_PENDING,
+  APPROVAL_STAGES.ACCOUNTS_DECLINED,
+  APPROVAL_STAGES.ACCOUNTS_PAID,
+  APPROVAL_STAGES.MD_APPROVED,
+]);
+
+const MD_VISIBLE_STAGES = new Set([
+  APPROVAL_STAGES.MD_PENDING,
+  APPROVAL_STAGES.MD_DECLINED,
+  ...ACCOUNTS_INCENTIVE_STAGES,
+]);
+
+const PARTNER_VISIBLE_STAGES = new Set([
+  APPROVAL_STAGES.PARTNER_PENDING,
+  APPROVAL_STAGES.PARTNER_DECLINED,
+  ...MD_VISIBLE_STAGES,
+]);
+
 /**
  * Returns the requests visible in My Requests for the signed-in user's role.
  */
@@ -541,7 +470,9 @@ export function getRequestsForUser(incentives, user) {
   if (!Array.isArray(incentives) || !user) return [];
 
   if (user.role === "Partner") {
-    return incentives.filter((item) => isPartnerMatch(item, user));
+    return incentives.filter(
+      (item) => PARTNER_VISIBLE_STAGES.has(item.approval?.stage) && isPartnerMatch(item, user)
+    );
   }
 
   if (user.role === "Verifier") {
@@ -553,51 +484,33 @@ export function getRequestsForUser(incentives, user) {
   }
 
   if (user.role === "MD") {
-    return incentives.filter((item) => {
-      const stage = item.approval?.stage;
-      return (
-        stage === APPROVAL_STAGES.MD_PENDING ||
-        stage === APPROVAL_STAGES.MD_DECLINED ||
-        stage === APPROVAL_STAGES.ACCOUNTS_PENDING ||
-        stage === APPROVAL_STAGES.ACCOUNTS_DECLINED ||
-        stage === APPROVAL_STAGES.ACCOUNTS_PAID ||
-        stage === APPROVAL_STAGES.MD_APPROVED
-      );
-    });
+    return incentives.filter((item) => MD_VISIBLE_STAGES.has(item.approval?.stage));
   }
 
   if (user.role === "Accounts") {
-    return incentives.filter((item) =>
-      [
-        APPROVAL_STAGES.ACCOUNTS_PENDING,
-        APPROVAL_STAGES.ACCOUNTS_DECLINED,
-        APPROVAL_STAGES.ACCOUNTS_PAID,
-        APPROVAL_STAGES.MD_APPROVED,
-      ].includes(item.approval?.stage)
-    );
+    return incentives.filter((item) => ACCOUNTS_INCENTIVE_STAGES.has(item.approval?.stage));
   }
 
   if (user.role === "User") {
     return incentives.filter(
-      (item) => Boolean(item.approval) && isRecipientMatch(item, user)
+      (item) =>
+        Boolean(item.approval) &&
+        item.approval?.stage !== APPROVAL_STAGES.VERIFIER_SCHEDULED &&
+        isRecipientMatch(item, user)
     );
   }
 
-  // Admin tracks all requests submitted into the approval flow (or all non-legacy requests plus seeded).
+  if (user.role === "Admin") {
+    return [];
+  }
+
   return incentives.filter((item) => Boolean(item.approval));
 }
 
-const ACCOUNTS_INCENTIVE_STAGES = new Set([
-  APPROVAL_STAGES.ACCOUNTS_PENDING,
-  APPROVAL_STAGES.ACCOUNTS_DECLINED,
-  APPROVAL_STAGES.ACCOUNTS_PAID,
-  APPROVAL_STAGES.MD_APPROVED,
-]);
-
 /**
  * Returns the incentive records visible in the Incentive table for the signed-in user's role.
- * Admin and MD see all records; Partner sees records assigned to them;
- * Accounts sees MD-approved/Accounts-stage records; other roles only see records where they are the Recipient.
+ * Admin sees all records; Verifier/Partner/MD/Accounts only see records once prior approval stages pass;
+ * Recipients only see released records assigned to them.
  */
 export function getIncentivesForUser(incentives, user) {
   if (!Array.isArray(incentives) || !user) return [];
@@ -612,10 +525,12 @@ export function getIncentivesForUser(incentives, user) {
   );
 
   if (role === "MD") {
-    return releasedIncentives;
+    return releasedIncentives.filter((item) => MD_VISIBLE_STAGES.has(item.approval?.stage));
   }
   if (role === "Partner") {
-    return releasedIncentives.filter((item) => isPartnerMatch(item, user));
+    return releasedIncentives.filter(
+      (item) => PARTNER_VISIBLE_STAGES.has(item.approval?.stage) && isPartnerMatch(item, user)
+    );
   }
   if (role === "Accounts") {
     return releasedIncentives.filter(
@@ -661,11 +576,11 @@ export function getStageMeta(record) {
     const scheduledLabel = formatScheduledReleaseDate(normalized?.approval?.scheduledFor);
     return {
       stage,
-      label: scheduledLabel ? `Scheduled for ${scheduledLabel}` : "Scheduled for Verifier",
+      label: scheduledLabel ? `Scheduled for ${scheduledLabel}` : "Scheduled · Send Manually",
       shortLabel: "Scheduled",
       eyebrow: scheduledLabel
         ? `Scheduled · Sends to Verifier on ${scheduledLabel}`
-        : "Scheduled for Verifier Dispatch",
+        : "Scheduled · Hold & Send Manually to Verifier",
       state: "scheduled",
     };
   }
@@ -757,6 +672,98 @@ export function getStageMeta(record) {
     eyebrow: "Payout Settled",
     state: "paid",
   };
+}
+
+export const PAYOUT_STATUS_ROLES = new Set(["Admin", "Accounts", "User"]);
+
+/**
+ * Returns true when an incentive counts as Approved for an approver role (Verifier, Partner, MD).
+ * Admin, Accounts, and User use Pending -> Unpaid -> Paid payout stages instead.
+ */
+export function isApprovedForRole(record, viewerRole) {
+  const stage = record?.approval?.stage;
+  if (PAYOUT_STATUS_ROLES.has(viewerRole)) {
+    return false;
+  }
+  if (!record?.approval) {
+    return record?.state === "paid";
+  }
+  if (
+    stage === APPROVAL_STAGES.VERIFIER_DECLINED ||
+    stage === APPROVAL_STAGES.PARTNER_DECLINED ||
+    stage === APPROVAL_STAGES.MD_DECLINED ||
+    stage === APPROVAL_STAGES.ACCOUNTS_DECLINED
+  ) {
+    return false;
+  }
+  if (viewerRole === "Verifier") {
+    return (
+      stage === APPROVAL_STAGES.PARTNER_PENDING ||
+      stage === APPROVAL_STAGES.MD_PENDING ||
+      stage === APPROVAL_STAGES.ACCOUNTS_PENDING ||
+      stage === APPROVAL_STAGES.ACCOUNTS_PAID ||
+      stage === APPROVAL_STAGES.MD_APPROVED
+    );
+  }
+  if (viewerRole === "Partner") {
+    return (
+      stage === APPROVAL_STAGES.MD_PENDING ||
+      stage === APPROVAL_STAGES.ACCOUNTS_PENDING ||
+      stage === APPROVAL_STAGES.ACCOUNTS_PAID ||
+      stage === APPROVAL_STAGES.MD_APPROVED
+    );
+  }
+  return (
+    stage === APPROVAL_STAGES.ACCOUNTS_PENDING ||
+    stage === APPROVAL_STAGES.ACCOUNTS_PAID ||
+    stage === APPROVAL_STAGES.MD_APPROVED
+  );
+}
+
+/**
+ * Maps internal workflow stage and viewer role into Pending / Approved / Rejected status
+ * matching the My Requests table.
+ */
+export function getRequestStatus(record, role, user) {
+  const userAction = getIncentiveActionForUser(record, user);
+  if (userAction) return userAction.decision === "approved" ? "Approved" : "Rejected";
+
+  const stage = record?.approval?.stage;
+  if (
+    stage === APPROVAL_STAGES.VERIFIER_DECLINED ||
+    stage === APPROVAL_STAGES.PARTNER_DECLINED ||
+    stage === APPROVAL_STAGES.MD_DECLINED ||
+    stage === APPROVAL_STAGES.ACCOUNTS_DECLINED
+  ) {
+    return "Rejected";
+  }
+  if (PAYOUT_STATUS_ROLES.has(role)) {
+    return stage === APPROVAL_STAGES.ACCOUNTS_PAID || stage === APPROVAL_STAGES.MD_APPROVED
+      ? "Approved"
+      : "Pending";
+  }
+  if (isApprovedForRole(record, role)) {
+    return "Approved";
+  }
+  return "Pending";
+}
+
+/**
+ * Classifies a My Requests row into its filter key (pending / unpaid / paid / approved / declined / scheduled).
+ */
+export function getRequestFilterStatusKey(record, role, user) {
+  const stageMeta = getStageMeta(record);
+  if (stageMeta.state === "scheduled") return "scheduled";
+  if (stageMeta.state === "declined") return "declined";
+  if (PAYOUT_STATUS_ROLES.has(role)) {
+    if (stageMeta.state === "paid") return "paid";
+    if (stageMeta.stage === APPROVAL_STAGES.ACCOUNTS_PENDING) return "unpaid";
+    return role === "Accounts" ? "unpaid" : "pending";
+  }
+  const status = getRequestStatus(record, role, user);
+  if (status === "Rejected") return "declined";
+  if (status === "Approved") return "approved";
+  return "pending";
 }
 
 /**
@@ -939,11 +946,12 @@ const FULL_WORKFLOW_ROLES = new Set(["Admin", "Accounts", "User"]);
 const MAX_VISIBLE_STEP_KEY_BY_ROLE = {
   Verifier: "verifier",
   Partner: "partner",
+  MD: "md",
 };
 
 /**
  * Filters the approval timeline for the Approval Status Workflow card by viewer role.
- * Admin, Accounts, and User see all steps; Verifier and Partner only see steps up to their own stage (excluding Queued/Stopped and downstream profiles); MD sees active/completed stages up to the current stage.
+ * Admin, Accounts, and User see all steps; Verifier, Partner, and MD only see active/completed stages up to their own stage (excluding Queued/Stopped and downstream profiles).
  */
 export function getVisibleApprovalTimeline(record, workspaceUsers = [], viewerRole = "Admin") {
   const timeline = getApprovalTimeline(record, workspaceUsers);
@@ -998,8 +1006,15 @@ export function buildSubmittedIncentive({
   const safeMode = VALID_DISPATCH_MODES.has(requestedMode)
     ? requestedMode
     : VERIFIER_DISPATCH_MODES.IMMEDIATELY;
-  const scheduledFor = computeVerifierReleaseAt(safeMode, createdAt, dispatchDay);
-  const isScheduled = Boolean(scheduledFor);
+  const isScheduled = safeMode !== VERIFIER_DISPATCH_MODES.IMMEDIATELY;
+  const candidateScheduledFor = isScheduled
+    ? computeVerifierReleaseAt(safeMode, record?.disbursedDate || createdAt, dispatchDay)
+    : null;
+  const isFutureSchedule = Boolean(
+    candidateScheduledFor &&
+      new Date(candidateScheduledFor).getTime() > new Date(createdAt).getTime()
+  );
+  const scheduledFor = isFutureSchedule ? candidateScheduledFor : null;
 
   const partnerName = String(record?.partner || "").trim();
   const partnerUser =

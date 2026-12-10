@@ -4,17 +4,17 @@ import {
   DashBarChart,
   DashCard,
   DashGauge,
+  DashIncentiveSummaryGrid,
   DashQueueCard,
-  DashStatCard,
   DashViewHead,
   INCENTIVE_TYPE_LIST,
+  computeRoleIncentiveSummary,
   formatDisplayDate,
   formatINR,
   getFirstName,
   isDeclinedStage,
   isPaidStage,
   matchesDashboardQuery,
-  sumPrincipal,
   sumReward,
 } from "@/components/dashboards/dashboard-shared";
 import { APPROVAL_STAGES, getIncentivesForUser, getStageMeta } from "@/lib/workflow";
@@ -31,6 +31,11 @@ export function UserDashboardView({
 }) {
   const personalIncentives = useMemo(
     () => getIncentivesForUser(incentives, currentUser),
+    [incentives, currentUser]
+  );
+
+  const summary = useMemo(
+    () => computeRoleIncentiveSummary(incentives, currentUser),
     [incentives, currentUser]
   );
 
@@ -53,8 +58,6 @@ export function UserDashboardView({
     );
 
     const paidTotal = sumReward(paidItems);
-    const activeTotal = sumReward(activeItems);
-    const principalTotal = sumPrincipal(personalIncentives);
     const settlementPct =
       personalIncentives.length > 0
         ? (paidItems.length / personalIncentives.length) * 100
@@ -67,8 +70,6 @@ export function UserDashboardView({
       accountsReady,
       inApproval,
       paidTotal,
-      activeTotal,
-      principalTotal,
       settlementPct,
     };
   }, [personalIncentives]);
@@ -123,58 +124,9 @@ export function UserDashboardView({
         headingId="fy-h-dashboard"
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 xl:gap-4">
-        <DashStatCard
-          hero
-          title="Total Earned"
-          value={stats.paidTotal}
-          currency
-          pill={`${stats.paidItems.length} paid`}
-          note="Credited to your account"
-          actionLabel="Open my incentives"
-          onOpen={() => onGo("incentive")}
-        />
-        <DashStatCard
-          title="In Pipeline"
-          value={stats.activeTotal}
-          currency
-          pill={`${stats.activeItems.length} active`}
-          note="Awaiting verification or payout"
-          actionLabel="Open pending incentives"
-          onOpen={() => onGo("incentive")}
-        />
-        <DashStatCard
-          title="Total Principal"
-          value={stats.principalTotal}
-          currency
-          note="Across your disbursed loans"
-          actionLabel="View loan allocations"
-          onOpen={() => onGo("incentive")}
-        />
-        <DashStatCard
-          title="My Claims"
-          value={personalIncentives.length}
-          pill={`${stats.accountsReady.length} at Accounts`}
-          note={
-            stats.declinedItems.length > 0
-              ? `${stats.declinedItems.length} declined`
-              : "All active or settled"
-          }
-          actionLabel="Inspect all claims"
-          onOpen={() => onGo("incentive")}
-        />
-      </div>
+      <DashIncentiveSummaryGrid summary={summary} onGo={onGo} />
 
       <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-12 xl:mt-4 xl:gap-4">
-        <div className="md:col-span-7">
-          <DashBarChart
-            title="Earnings by Incentive Type"
-            subtitle="Reward distribution across commission tiers credited to you."
-            items={byTypeBars}
-            valueFormatter={formatINR}
-            emptyHint="Incentives assigned to your account will appear here."
-          />
-        </div>
         <div className="md:col-span-5">
           <DashGauge
             title="Payout Completion"
@@ -201,6 +153,15 @@ export function UserDashboardView({
                 hatch: true,
               },
             ]}
+          />
+        </div>
+        <div className="md:col-span-7">
+          <DashBarChart
+            title="Earnings by Incentive Type"
+            subtitle="Reward distribution across commission tiers credited to you."
+            items={byTypeBars}
+            valueFormatter={formatINR}
+            emptyHint="Incentives assigned to your account will appear here."
           />
         </div>
       </div>

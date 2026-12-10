@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -14,7 +14,11 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @router.post("/login", response_model=Token)
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     identifier = payload.identifier.strip().lower()
-    result = await db.execute(select(User).where(or_(User.email == identifier, User.emp_code == payload.identifier.strip())))
+    result = await db.execute(
+        select(User).where(
+            or_(func.lower(User.email) == identifier, func.lower(User.emp_code) == identifier)
+        )
+    )
     user = result.scalar_one_or_none()
     if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")

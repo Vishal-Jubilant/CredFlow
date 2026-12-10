@@ -2,7 +2,15 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { AnimatePresence, animate, motion, useReducedMotion } from "motion/react";
 import { E_INOUT, E_OUT, E_P4, Highlight, RiseTitle, cardV, fileV, rowV } from "@/components/ui/view-motion";
-import { APPROVAL_STAGES, formatNumericDate } from "@/lib/workflow";
+import {
+  APPROVAL_STAGES,
+  COMPANY_CODES,
+  INCENTIVE_TYPES,
+  formatNumericDate,
+  getIncentivesForUser,
+  getRequestFilterStatusKey,
+  getRequestsForUser,
+} from "@/lib/workflow";
 
 export function getFirstName(user) {
   const clean = String(user?.name || "").trim();
@@ -10,15 +18,9 @@ export function getFirstName(user) {
   return clean.split(/\s+/)[0] || clean;
 }
 
-export const COMPANY_CODES = ["JC", "ASQ", "ACE", "SS", "NA"];
+export { COMPANY_CODES };
 
-export const INCENTIVE_TYPE_LIST = [
-  "Fresh - Own",
-  "Fresh - Partner",
-  "Ardent",
-  "Renewal",
-  "Daily Int",
-];
+export const INCENTIVE_TYPE_LIST = INCENTIVE_TYPES.map((t) => t.label);
 
 export function formatINR(value) {
   return `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -134,7 +136,7 @@ export function DashViewHead({ title, sub, headingId, children }) {
       <div className="min-w-0">
         <RiseTitle text={title} id={headingId} />
         {sub ? (
-          <motion.p variants={fileV} className="mt-1.5 text-muted-foreground">
+          <motion.p variants={fileV} className="mt-1.5 hidden text-muted-foreground sm:block">
             {sub}
           </motion.p>
         ) : null}
@@ -152,17 +154,27 @@ export function DashViewHead({ title, sub, headingId, children }) {
 }
 
 /** Signature CredFlow rounded card wrapper. */
-export function DashCard({ children, className = "", label, lift = false, as = "section" }) {
+export function DashCard({ children, className = "", label, lift = false, as = "section", compactMobile = false }) {
   const Comp = as === "article" ? motion.article : motion.section;
+  const padCls = compactMobile ? "p-3.5 sm:p-[18px] 2xl:p-5" : "p-4 sm:p-[18px] 2xl:p-5";
   return (
     <Comp
       variants={cardV}
       aria-label={label}
       whileHover={lift ? { y: -4, transition: { duration: 0.45, ease: E_OUT } } : undefined}
-      className={`relative min-w-0 rounded-[20px] bg-card p-4 shadow-[var(--fy-shadow)] sm:p-[18px] 2xl:p-5 ${className}`}
+      className={`relative min-w-0 rounded-[20px] bg-card ${padCls} shadow-[var(--fy-shadow)] ${className}`}
     >
       {children}
     </Comp>
+  );
+}
+
+/** Responsive 2-column KPI grid on mobile/tablet and 4-column row on desktop. */
+export function DashStatGrid({ children }) {
+  return (
+    <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 xl:grid-cols-4 xl:gap-4">
+      {children}
+    </div>
   );
 }
 
@@ -182,10 +194,11 @@ export function DashStatCard({
     <DashCard
       as="article"
       lift
-      className={`flex min-h-[132px] flex-col xl:min-h-[144px] ${hero ? "fy-hero" : ""}`}
+      compactMobile
+      className={`flex min-h-[116px] flex-col sm:min-h-[132px] xl:min-h-[144px] ${hero ? "fy-hero" : ""}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <h2 className="text-[13.5px] font-medium tracking-[-0.015em] sm:text-[15px] 2xl:text-[16px]">
+      <div className="flex items-start justify-between gap-1.5 sm:gap-2">
+        <h2 className="text-[12.5px] font-medium leading-snug tracking-[-0.015em] sm:text-[15px] 2xl:text-[16px]">
           {title}
         </h2>
         {onOpen ? (
@@ -193,25 +206,25 @@ export function DashStatCard({
             type="button"
             onClick={onOpen}
             aria-label={actionLabel || `Open section from ${title}`}
-            className={`fy-focus grid h-[30px] w-[30px] flex-none place-items-center rounded-full transition-[transform,background-color,color] duration-300 [transition-timing-function:cubic-bezier(.22,1,.36,1)] hover:rotate-45 sm:h-[34px] sm:w-[34px] ${hero
+            className={`fy-focus grid h-[26px] w-[26px] flex-none place-items-center rounded-full transition-[transform,background-color,color] duration-300 [transition-timing-function:cubic-bezier(.22,1,.36,1)] hover:rotate-45 sm:h-[34px] sm:w-[34px] ${hero
                 ? "bg-[#f1f8f3] text-[var(--fy-950)] hover:bg-[var(--fy-400)]"
                 : "shadow-[inset_0_0_0_1.5px_currentColor] hover:bg-foreground hover:text-card"
               }`}
           >
-            <ArrowUpRight className="h-4 w-4" />
+            <ArrowUpRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
           </button>
         ) : null}
       </div>
-      <p className="mb-1.5 mt-auto truncate pt-2 text-[26px] font-semibold leading-none tracking-[-0.04em] tabular-nums sm:text-[30px] lg:text-[32px] 2xl:text-[36px]">
+      <p className="mb-1.5 mt-auto truncate pt-2 text-[clamp(16px,4.6vw,21px)] font-semibold leading-none tracking-[-0.03em] tabular-nums sm:text-[28px] lg:text-[32px] 2xl:text-[36px]">
         <DashMetricNumber value={value} currency={currency} suffix={suffix} />
       </p>
       <p
-        className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] sm:text-[12px] ${hero ? "text-[#b9e6cb]" : "text-muted-foreground"
+        className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] sm:gap-x-2 sm:text-[12px] ${hero ? "text-[#b9e6cb]" : "text-muted-foreground"
           }`}
       >
         {pill ? (
           <span
-            className={`inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none ${hero
+            className={`inline-flex max-w-full items-center truncate rounded-[5px] px-1.5 py-0.5 text-[10px] font-semibold leading-none sm:text-[10.5px] ${hero
                 ? "bg-white/15 text-white"
                 : "bg-[var(--fy-soft)] text-[var(--fy-text)]"
               }`}
@@ -219,44 +232,170 @@ export function DashStatCard({
             {pill}
           </span>
         ) : null}
-        <span className="min-w-0 truncate">{note}</span>
+        {note ? <span className="min-w-0 truncate">{note}</span> : null}
       </p>
     </DashCard>
   );
 }
 
-/** Interactive pill-bar chart matching CredFlow's analytics visual style. */
+/**
+ * Computes the 4 dashboard summary KPI cards strictly from:
+ * - Admin / Accounts / User -> their Incentive section records
+ * - Verifier / Partner / MD -> their My Requests table records
+ */
+export function computeRoleIncentiveSummary(incentives, currentUser) {
+  const role = currentUser?.role || "User";
+  const usesIncentiveSection =
+    role === "Admin" || role === "Accounts" || role === "User";
+  const records = usesIncentiveSection
+    ? getIncentivesForUser(incentives, currentUser)
+    : getRequestsForUser(incentives, currentUser);
+
+  let approvedItems;
+  let pendingItems;
+  if (usesIncentiveSection) {
+    approvedItems = records.filter(isPaidStage);
+    pendingItems = records.filter(
+      (item) => !isPaidStage(item) && !isDeclinedStage(item)
+    );
+  } else {
+    approvedItems = [];
+    pendingItems = [];
+    for (const item of records) {
+      const statusKey = getRequestFilterStatusKey(item, role, currentUser);
+      if (statusKey === "approved") {
+        approvedItems.push(item);
+      } else if (statusKey === "pending") {
+        pendingItems.push(item);
+      }
+    }
+  }
+
+  const roundMoney = (val) => Math.round(val * 100) / 100;
+  const approvedReward = roundMoney(sumReward(approvedItems));
+  const pendingReward = roundMoney(sumReward(pendingItems));
+
+  return {
+    targetSection: usesIncentiveSection ? "incentive" : "request",
+    approvedCount: approvedItems.length,
+    approvedReward,
+    pendingCount: pendingItems.length,
+    pendingReward,
+    totalCount: approvedItems.length + pendingItems.length,
+    totalReward: roundMoney(approvedReward + pendingReward),
+  };
+}
+
+/**
+ * Renders the standardized 4-card incentive summary layout across all role dashboards.
+ */
+export function DashIncentiveSummaryGrid({ summary, onGo }) {
+  const target = summary.targetSection;
+  const openSection = () => onGo?.(target);
+  const sectionLabel = target === "request" ? "My Requests" : "Incentive ledger";
+
+  return (
+    <DashStatGrid>
+      <DashStatCard
+        hero
+        title="Total Incentive Amount"
+        value={summary.totalReward}
+        currency
+        note="Pending and approved amount"
+        actionLabel={`Open ${sectionLabel}`}
+        onOpen={openSection}
+      />
+      <DashStatCard
+        title="Total Incentive"
+        value={summary.totalCount}
+        note="Pending and approved count"
+        actionLabel={`Open ${sectionLabel}`}
+        onOpen={openSection}
+      />
+      <DashStatCard
+        title="Approved Incentive"
+        value={summary.approvedReward}
+        currency
+        pill={`Count: ${summary.approvedCount}`}
+        actionLabel={`View approved in ${sectionLabel}`}
+        onOpen={openSection}
+      />
+      <DashStatCard
+        title="Pending Incentive"
+        value={summary.pendingReward}
+        currency
+        pill={`Count: ${summary.pendingCount}`}
+        actionLabel={`View pending in ${sectionLabel}`}
+        onOpen={openSection}
+      />
+    </DashStatGrid>
+  );
+}
+
+/** Interactive pill or stacked capsule bar chart matching CredFlow's analytics visual style. */
 export function DashBarChart({
   title,
   subtitle,
   items,
   valueFormatter = (v) => String(v),
   emptyHint = "Submit an incentive to populate breakdown metrics.",
+  barVariant = "pill",
+  showSegmentLegend = false,
+  showTooltipItemLabel = true,
+  clickToReveal = false,
 }) {
   const cardRef = useRef(null);
   const barRefs = useRef([]);
   const tipRef = useRef(null);
-  const [sel, setSel] = useState(0);
+  const [sel, setSel] = useState(() => (clickToReveal ? null : 0));
+  const [hovered, setHovered] = useState(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const [ready, setReady] = useState(false);
   const id = useId();
 
-  const safeSel = items.length > 0 ? Math.min(sel, items.length - 1) : 0;
-  const maxValue = items.reduce((m, it) => Math.max(m, Number(it.value || 0)), 0);
+  const getBarSegments = (bar) =>
+    Array.isArray(bar?.segments) && bar.segments.length > 0 ? bar.segments : null;
+  const getBarValue = (bar) => {
+    const segs = getBarSegments(bar);
+    if (!segs) return Math.max(0, Number(bar?.value || 0));
+    return segs.reduce((sum, s) => sum + Math.max(0, Number(s?.value || 0)), 0);
+  };
+
+  const safeSel =
+    sel !== null && items.length > 0 ? Math.min(sel, items.length - 1) : null;
+  const activeIdx =
+    hovered !== null && items.length > 0 ? Math.min(hovered, items.length - 1) : safeSel;
+  const maxValue = items.reduce((m, it) => Math.max(m, getBarValue(it)), 0);
+  const legendSegments = showSegmentLegend ? (getBarSegments(items.find(getBarSegments)) || []) : [];
+  const isCapsuleVariant = barVariant === "capsule";
+  const capsuleScaleMax = maxValue <= 2 ? 2 : maxValue % 2 === 0 ? maxValue : maxValue + 1;
+  const yTicks = [capsuleScaleMax, capsuleScaleMax / 2, 0];
+
+  useEffect(() => {
+    if (!clickToReveal || safeSel === null) return;
+    const onDocPointerDown = (event) => {
+      if (cardRef.current && !cardRef.current.contains(event.target)) {
+        setSel(null);
+      }
+    };
+    document.addEventListener("pointerdown", onDocPointerDown);
+    return () => document.removeEventListener("pointerdown", onDocPointerDown);
+  }, [clickToReveal, safeSel]);
 
   useLayoutEffect(() => {
+    if (isCapsuleVariant) return;
     const place = () => {
       const c = cardRef.current;
-      const b = barRefs.current[safeSel];
       const t = tipRef.current;
-      if (!c || !b || !t) return;
+      const anchor = safeSel !== null ? barRefs.current[safeSel] : null;
+      if (!c || !anchor || !t) return;
       const cr = c.getBoundingClientRect();
-      const br = b.getBoundingClientRect();
-      const rawX = br.left + br.width / 2 - cr.left - t.offsetWidth / 2;
+      const ar = anchor.getBoundingClientRect();
+      const rawX = ar.left + ar.width / 2 - cr.left - t.offsetWidth / 2;
       const maxX = Math.max(8, cr.width - t.offsetWidth - 8);
       setPos({
         x: Math.min(Math.max(8, rawX), maxX),
-        y: br.top - cr.top - t.offsetHeight - 10,
+        y: Math.max(8, ar.top - cr.top - t.offsetHeight - 10),
       });
     };
     place();
@@ -265,14 +404,32 @@ export function DashBarChart({
     const ro = new ResizeObserver(place);
     ro.observe(c);
     return () => ro.disconnect();
-  }, [safeSel, ready, items]);
+  }, [safeSel, ready, items, isCapsuleVariant]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setReady(true), 450);
     return () => window.clearTimeout(t);
   }, []);
 
-  const activeItem = items[safeSel];
+  const handleBarActivate = (index) => {
+    if (clickToReveal) {
+      setSel((prev) => {
+        if (prev === index) {
+          setHovered(null);
+          return null;
+        }
+        return index;
+      });
+    } else {
+      setSel(index);
+    }
+  };
+
+  const activeItem = safeSel !== null ? items[safeSel] : null;
+  const activeSegments = activeItem ? getBarSegments(activeItem) : null;
+  const activeNonZeroSegments = activeSegments
+    ? activeSegments.filter((s) => Number(s?.value || 0) > 0)
+    : [];
   const colCls =
     items.length === 6
       ? "grid-cols-6"
@@ -287,9 +444,13 @@ export function DashBarChart({
       }}
       variants={cardV}
       aria-labelledby={`${id}-h`}
-      className="relative flex min-w-0 flex-col rounded-[20px] bg-card p-4 shadow-[var(--fy-shadow)] sm:p-[18px] 2xl:p-5"
+      className="relative flex h-full min-w-0 flex-col rounded-[20px] bg-card p-4 shadow-[var(--fy-shadow)] sm:p-[18px] 2xl:p-5"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
+      <div
+        className={`flex flex-wrap items-start justify-between gap-2 ${
+          isCapsuleVariant ? "border-b border-border/60 pb-3" : ""
+        }`}
+      >
         <div>
           <h2 id={`${id}-h`} className="text-[18px] font-medium tracking-[-0.02em]">
             {title}
@@ -298,91 +459,309 @@ export function DashBarChart({
             <p className="mt-0.5 text-[12.5px] text-muted-foreground">{subtitle}</p>
           ) : null}
         </div>
-        {maxValue === 0 ? (
+        {maxValue === 0 && !isCapsuleVariant ? (
           <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
             No activity yet
           </span>
+        ) : legendSegments.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/70 bg-muted/35 px-2.5 py-1 text-[11.5px] font-medium text-foreground/85">
+            {legendSegments.map((seg) => (
+              <span key={seg.key || seg.label} className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className={`size-2 rounded-full ${seg.dotClassName || ""}`} />
+                {seg.label}
+              </span>
+            ))}
+          </div>
         ) : null}
       </div>
 
-      <ol
-        className={`mt-8 grid min-h-[156px] flex-1 gap-1.5 sm:mt-6 sm:min-h-[168px] sm:gap-3 ${colCls}`}
-      >
-        {items.map((bar, i) => {
-          const val = Number(bar.value || 0);
-          const heightPct = maxValue > 0 ? Math.max(val > 0 ? 22 : 12, Math.round((val / maxValue) * 100)) : 16;
-          const isSelected = safeSel === i;
-          return (
-            <li key={bar.key || bar.label} className="grid min-w-0 grid-rows-[1fr_auto] gap-2">
-              <button
-                ref={(el) => {
-                  barRefs.current[i] = el;
-                }}
-                type="button"
-                aria-label={`${bar.label}: ${valueFormatter(val)}`}
-                aria-pressed={isSelected}
-                onPointerEnter={() => setSel(i)}
-                onFocus={() => setSel(i)}
-                onClick={() => setSel(i)}
-                style={{ height: `${heightPct}%` }}
-                className="fy-focus relative min-h-8 w-full self-end overflow-hidden rounded-full [-webkit-tap-highlight-color:transparent]"
-              >
-                <motion.span
-                  initial={{ y: "101%" }}
-                  animate={{ y: "0%" }}
-                  transition={{ duration: 0.85, ease: E_P4, delay: 0.15 + i * 0.05 }}
-                  className={`absolute inset-0 rounded-[inherit] transition-[filter] hover:brightness-110 ${val === 0
-                      ? "fy-hatch opacity-65"
-                      : bar.tone === "dark"
-                        ? "bg-[var(--fy-strong)]"
-                        : bar.tone === "light"
-                          ? "bg-[var(--fy-400)]"
-                          : bar.tone === "amber"
-                            ? "bg-[var(--fy-amber)]"
-                            : bar.tone === "rose"
-                              ? "bg-[var(--fy-rose)]"
-                              : "bg-[var(--fy-700)]"
-                    }`}
-                />
-              </button>
+      {isCapsuleVariant ? (
+        <div className="relative my-auto flex items-start gap-2.5 pt-14 sm:gap-3.5 sm:pt-14">
+          <div
+            aria-hidden="true"
+            className="flex h-[176px] w-5 flex-none flex-col justify-between text-right text-[11px] font-medium tabular-nums text-muted-foreground/75 sm:h-[192px] sm:w-6"
+          >
+            {yTicks.map((tick, idx) => (
               <span
-                aria-hidden="true"
-                className={`truncate text-center text-[10.5px] sm:text-[11.5px] ${isSelected ? "font-semibold text-foreground" : "text-[var(--fy-faint)]"
-                  }`}
+                key={tick}
+                className={`leading-none ${
+                  idx === 0
+                    ? ""
+                    : idx === yTicks.length - 1
+                      ? "translate-y-1"
+                      : "-translate-y-1/2"
+                }`}
               >
-                {bar.shortLabel || bar.label}
+                {tick}
               </span>
-            </li>
-          );
-        })}
-      </ol>
+            ))}
+          </div>
+
+          <div className="relative min-w-0 flex-1">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 flex h-[176px] flex-col justify-between sm:h-[192px]"
+            >
+              {yTicks.map((tick) => (
+                <span key={tick} className="w-full border-t border-dashed border-border/75" />
+              ))}
+            </div>
+
+            <ol className={`relative z-[1] grid gap-2 sm:gap-4 ${colCls}`}>
+              {items.map((bar, i) => {
+                const segs = getBarSegments(bar) || [];
+                const approvedVal = Math.max(0, Number(segs[0]?.value || 0));
+                const declinedVal = Math.max(0, Number(segs[1]?.value || 0));
+                const totalVal = approvedVal + declinedVal;
+                const totalPct =
+                  capsuleScaleMax > 0 && totalVal > 0
+                    ? Math.min(100, Math.max(18, Math.round((totalVal / capsuleScaleMax) * 100)))
+                    : 0;
+                const approvedInnerPct =
+                  totalVal > 0 && approvedVal > 0
+                    ? declinedVal > 0
+                      ? Math.min(82, Math.max(22, Math.round((approvedVal / totalVal) * 100)))
+                      : 100
+                    : 0;
+                const isSelected = activeIdx === i;
+                const isPinned = safeSel === i;
+                const ariaLabel = `${bar.label}: Approved ${approvedVal}, Declined ${declinedVal}`;
+
+                return (
+                  <li
+                    key={bar.key || bar.label}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType !== "touch") setHovered(i);
+                    }}
+                    onPointerLeave={(event) => {
+                      if (event.pointerType !== "touch") {
+                        setHovered((prev) => (prev === i ? null : prev));
+                      }
+                    }}
+                    className={`relative flex min-w-0 flex-col items-center gap-2.5 ${isSelected ? "z-20" : "z-[1]"}`}
+                  >
+                    <div className="relative h-[176px] w-9 sm:h-[192px] sm:w-11">
+                      {isSelected ? (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          style={{ bottom: `calc(${totalPct}% + 10px)` }}
+                          className="fy-stem pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 rounded-[8px] border border-border bg-card px-2.5 py-1.5 text-[11.5px] font-semibold text-foreground shadow-[0_10px_24px_-8px_rgb(19_26_21/0.28)]"
+                        >
+                          <div className="flex flex-col items-start gap-0.5 whitespace-nowrap leading-tight">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--fy-700)]" />
+                              <span>Approved: {approvedVal}</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span aria-hidden="true" className="fy-sw-hatch size-2 shrink-0 rounded-full" />
+                              <span>Declined: {declinedVal}</span>
+                            </span>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <button
+                        ref={(el) => {
+                          barRefs.current[i] = el;
+                        }}
+                        type="button"
+                        aria-label={ariaLabel}
+                        aria-pressed={isPinned}
+                        onClick={() => handleBarActivate(i)}
+                        className={`fy-focus group relative h-full w-full cursor-pointer overflow-hidden rounded-full bg-muted/70 transition-shadow [-webkit-tap-highlight-color:transparent] ${
+                          isSelected
+                            ? "ring-2 ring-[var(--fy-600)]/65 ring-offset-2 ring-offset-card"
+                            : "hover:ring-2 hover:ring-border hover:ring-offset-1 hover:ring-offset-card"
+                        }`}
+                      >
+                        {totalPct > 0 ? (
+                          <div
+                            style={{ height: `${totalPct}%` }}
+                            className="absolute inset-x-0 bottom-0 overflow-hidden rounded-full bg-card"
+                          >
+                            {declinedVal > 0 ? (
+                              <motion.span
+                                initial={{ y: "101%" }}
+                                animate={{ y: "0%" }}
+                                transition={{ duration: 0.75, ease: E_P4, delay: 0.1 + i * 0.05 }}
+                                className="fy-hatch absolute inset-0 rounded-full transition-[filter] group-hover:brightness-105"
+                              />
+                            ) : null}
+                            {approvedInnerPct > 0 ? (
+                              <motion.span
+                                initial={{ y: "101%" }}
+                                animate={{ y: "0%" }}
+                                transition={{ duration: 0.75, ease: E_P4, delay: 0.14 + i * 0.05 }}
+                                style={{ height: `${approvedInnerPct}%` }}
+                                className="absolute inset-x-0 bottom-0 z-[1] rounded-full bg-[var(--fy-700)] transition-[filter] group-hover:brightness-110"
+                              />
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleBarActivate(i)}
+                      className={`max-w-full cursor-pointer truncate text-center text-[11px] sm:text-[12px] ${
+                        isSelected ? "font-semibold text-foreground" : "font-medium text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {bar.shortLabel || bar.label}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        </div>
+      ) : (
+        <ol className={`mt-8 grid min-h-[156px] flex-1 gap-1.5 sm:mt-6 sm:min-h-[168px] sm:gap-3 ${colCls}`}>
+          {items.map((bar, i) => {
+            const segs = getBarSegments(bar);
+            const nonZeroSegs = segs ? segs.filter((s) => Number(s?.value || 0) > 0) : [];
+            const val = getBarValue(bar);
+            const heightPct =
+              maxValue > 0
+                ? Math.max(val > 0 ? (segs ? 24 : 22) : 12, Math.round((val / maxValue) * 100))
+                : 16;
+            const isSelected = safeSel === i;
+            const ariaLabel = segs
+              ? nonZeroSegs.length > 0
+                ? `${bar.label}: ${nonZeroSegs.map((s) => `${s.label} ${s.value}`).join(", ")}`
+                : `${bar.label}: ${valueFormatter(0)}`
+              : `${bar.label}: ${valueFormatter(val)}`;
+
+            return (
+              <li key={bar.key || bar.label} className="grid min-w-0 grid-rows-[1fr_auto] gap-2">
+                <button
+                  ref={(el) => {
+                    barRefs.current[i] = el;
+                  }}
+                  type="button"
+                  aria-label={ariaLabel}
+                  aria-pressed={isSelected}
+                  onPointerEnter={clickToReveal ? undefined : () => setSel(i)}
+                  onFocus={clickToReveal ? undefined : () => setSel(i)}
+                  onClick={() => handleBarActivate(i)}
+                  style={{ height: `${heightPct}%` }}
+                  className="fy-focus group relative min-h-8 w-full self-end overflow-hidden rounded-full [-webkit-tap-highlight-color:transparent]"
+                >
+                  {val === 0 ? (
+                    <motion.span
+                      initial={{ y: "101%" }}
+                      animate={{ y: "0%" }}
+                      transition={{ duration: 0.85, ease: E_P4, delay: 0.15 + i * 0.05 }}
+                      className="fy-hatch absolute inset-0 rounded-[inherit] opacity-65 transition-[filter] group-hover:brightness-110"
+                    />
+                  ) : segs ? (
+                    <motion.span
+                      initial={{ y: "101%" }}
+                      animate={{ y: "0%" }}
+                      transition={{ duration: 0.85, ease: E_P4, delay: 0.15 + i * 0.05 }}
+                      className="absolute inset-0 flex flex-col-reverse overflow-hidden rounded-[inherit] transition-[filter] group-hover:brightness-110"
+                    >
+                      {nonZeroSegs.map((seg, segIdx) => (
+                        <span
+                          key={seg.key || seg.label}
+                          style={{
+                            height: `${(Number(seg.value || 0) / val) * 100}%`,
+                            minHeight: nonZeroSegs.length > 1 ? "6px" : undefined,
+                          }}
+                          className={`w-full ${seg.barClassName || "bg-[var(--fy-700)]"} ${
+                            segIdx > 0 ? "border-b-[1.5px] border-card/90" : ""
+                          }`}
+                        />
+                      ))}
+                    </motion.span>
+                  ) : (
+                    <motion.span
+                      initial={{ y: "101%" }}
+                      animate={{ y: "0%" }}
+                      transition={{ duration: 0.85, ease: E_P4, delay: 0.15 + i * 0.05 }}
+                      className={`absolute inset-0 rounded-[inherit] transition-[filter] group-hover:brightness-110 ${
+                        bar.tone === "dark"
+                          ? "bg-[var(--fy-strong)]"
+                          : bar.tone === "light"
+                            ? "bg-[var(--fy-400)]"
+                            : bar.tone === "amber"
+                              ? "bg-[var(--fy-amber)]"
+                              : bar.tone === "rose"
+                                ? "bg-[var(--fy-rose)]"
+                                : "bg-[var(--fy-700)]"
+                      }`}
+                    />
+                  )}
+                </button>
+                <span
+                  aria-hidden="true"
+                  className={`truncate text-center text-[10.5px] sm:text-[11.5px] ${
+                    isSelected ? "font-semibold text-foreground" : "text-[var(--fy-faint)]"
+                  }`}
+                >
+                  {bar.shortLabel || bar.label}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
 
       {maxValue === 0 ? (
-        <p className="mt-2 text-center text-[12px] text-muted-foreground">{emptyHint}</p>
+        <p className="mt-2.5 text-center text-[12px] text-muted-foreground">{emptyHint}</p>
       ) : null}
 
-      {activeItem ? (
-        <motion.div
-          ref={tipRef}
-          aria-hidden="true"
-          initial={{ opacity: 0, scale: 0.85 }}
-          animate={{
-            x: pos.x,
-            y: pos.y,
-            opacity: ready ? 1 : 0,
-            scale: ready ? 1 : 0.85,
-          }}
-          transition={{
-            x: { duration: 0.38, ease: E_OUT },
-            y: { duration: 0.38, ease: E_OUT },
-            opacity: { duration: 0.25 },
-            scale: { type: "spring", bounce: 0, duration: 0.38 },
-          }}
-          className="fy-stem pointer-events-none absolute left-0 top-0 z-[2] whitespace-nowrap rounded-[7px] bg-card px-2.5 py-[3px] text-[11px] font-semibold shadow-[0_0_0_1px_var(--border),0_6px_16px_-8px_rgb(19_26_21/0.35)]"
-        >
-          {activeItem.label}: {valueFormatter(Number(activeItem.value || 0))}
-        </motion.div>
-      ) : null}
+      <AnimatePresence>
+        {!isCapsuleVariant && activeItem ? (
+          <motion.div
+            key={activeItem.key || activeItem.label}
+            ref={tipRef}
+            aria-hidden="true"
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{
+              x: pos.x,
+              y: pos.y,
+              opacity: clickToReveal || ready ? 1 : 0,
+              scale: clickToReveal || ready ? 1 : 0.9,
+            }}
+            exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.14 } }}
+            transition={{
+              x: { duration: 0.3, ease: E_OUT },
+              y: { duration: 0.3, ease: E_OUT },
+              opacity: { duration: 0.2 },
+              scale: { type: "spring", bounce: 0, duration: 0.32 },
+            }}
+            className="fy-stem pointer-events-none absolute left-0 top-0 z-[2] max-w-[calc(100%-16px)] rounded-[7px] bg-card px-2.5 py-1 text-[11px] font-semibold shadow-[0_0_0_1px_var(--border),0_6px_16px_-8px_rgb(19_26_21/0.35)]"
+          >
+            {activeSegments ? (
+              activeNonZeroSegments.length > 0 || !showTooltipItemLabel ? (
+                <div className="flex flex-col items-start gap-0.5 whitespace-nowrap leading-tight">
+                  {showTooltipItemLabel ? <span>{activeItem.label}</span> : null}
+                  {(showTooltipItemLabel ? activeNonZeroSegments : activeSegments).map((seg) => (
+                    <span key={seg.key || seg.label} className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${seg.dotClassName || ""}`} />
+                      <span>
+                        {seg.label}: {seg.value}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <span className="whitespace-nowrap">
+                  {showTooltipItemLabel ? `${activeItem.label}: ` : ""}
+                  {valueFormatter(0)}
+                </span>
+              )
+            ) : (
+              <span className="block truncate whitespace-nowrap">
+                {showTooltipItemLabel ? `${activeItem.label}: ` : ""}
+                {valueFormatter(getBarValue(activeItem))}
+              </span>
+            )}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </motion.section>
   );
 }
@@ -408,7 +787,7 @@ export function DashGauge({ title, subtitle, segments, primaryPercent = 0, cente
   const D = "M32 120a98 98 0 0 1 196 0";
 
   return (
-    <DashCard className="flex flex-col" label={title}>
+    <DashCard className="flex h-full flex-col" label={title}>
       <div>
         <h2 className="text-[18px] font-medium tracking-[-0.02em]">{title}</h2>
         {subtitle ? (
@@ -502,13 +881,13 @@ export function DashQueueCard({
   headerAction,
 }) {
   return (
-    <DashCard className="flex flex-col" label={title}>
+    <DashCard className="flex h-full flex-col" label={title}>
       <div className="flex flex-wrap items-start justify-between gap-2.5">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-[18px] font-medium tracking-[-0.02em]">{title}</h2>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2 sm:justify-start">
+            <h2 className="min-w-0 text-[16px] font-medium leading-snug tracking-[-0.02em] sm:text-[18px]">{title}</h2>
             {badgeText ? (
-              <span className="rounded-full bg-[var(--fy-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--fy-text)]">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--fy-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--fy-text)]">
                 {badgeText}
               </span>
             ) : null}

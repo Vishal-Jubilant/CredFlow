@@ -18,7 +18,18 @@
 
 # misc
 .DS_Store
+Thumbs.db
 *.pem
+*.local
+
+# env
+.env
+.env.*
+!.env.example
+
+# caches
+.vite/
+.eslintcache
 
 # debug
 npm-debug.log*

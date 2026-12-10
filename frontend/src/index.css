@@ -131,6 +131,10 @@
     }
 }
 
+.fy-root.fy-floating-root {
+  background: transparent;
+  overflow: visible;
+}
 .fy-root {
   --fy-a: #1d7347;
   --fy-950: color-mix(in srgb, var(--fy-a) 46%, #000);
@@ -582,6 +586,12 @@
   to {
     transform: scaleX(0);
   }
+}
+.fy-masked-secret {
+  -webkit-text-security: disc;
+}
+.fy-masked-secret::placeholder {
+  -webkit-text-security: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .fy-root *,

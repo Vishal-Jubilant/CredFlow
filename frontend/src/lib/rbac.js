@@ -96,7 +96,6 @@ export const ROLE_RBAC_CONFIG = {
     sections: [
       APP_SECTIONS.DASHBOARD,
       APP_SECTIONS.INCENTIVE,
-      APP_SECTIONS.REQUEST,
       APP_SECTIONS.USERS,
       APP_SECTIONS.SETTINGS,
     ],
@@ -127,7 +126,7 @@ export const ROUTE_SECTION_META = {
     id: APP_SECTIONS.REQUEST,
     label: "My Requests",
     path: "/my-requests",
-    allowedRoles: ["Partner", "MD", "Verifier", "Admin"],
+    allowedRoles: ["Partner", "MD", "Verifier"],
   },
   [APP_SECTIONS.USERS]: {
     id: APP_SECTIONS.USERS,

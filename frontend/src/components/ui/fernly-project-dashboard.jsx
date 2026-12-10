@@ -2,7 +2,8 @@
  * Fernly — Project Management Dashboard with Kanban, a free piece by Code and Chill.
  * Full Fernly app, all 7 pages: https://codeandchill.store/templates/fernly?utm_source=21st&utm_medium=code
  */
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, } from "react";
+import { createPortal } from "react-dom";
 import { format } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,37 +11,26 @@ import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TablePagination, TableRow, TABLE_PAGE_SIZE } from "@/components/ui/table";
 import { AnimatePresence, MotionConfig, motion, useAnimate, useReducedMotion, } from "motion/react";
-import { Award, BadgePlus, Bell, Building2, CalendarDays, Check, ClipboardList, Clock3, Eye, EyeOff, IdCard, LayoutDashboard, ListFilter, Lock, LogOut, Mail, Moon, Package, Pencil, Plus, Search, Settings, Sun, Trash2, UserPlus, UserRound, Users, X, } from "lucide-react";
+import { Award, BadgePlus, Bell, Building2, CalendarDays, Check, ClipboardList, Clock3, Download, Eye, EyeOff, FileSpreadsheet, IdCard, LayoutDashboard, Loader2, Lock, LogOut, Mail, Minus, Moon, Package, Pencil, Plus, Search, Send, Settings, ShieldCheck, Sun, Trash2, UserPlus, UserRound, Users, X, } from "lucide-react";
 import { CredFlowLogo } from "@/components/credflow-logo";
 import { RoleDashboardView } from "@/components/dashboards";
 import { ProtectedRoute } from "@/components/protected-route";
 import { RoleBadge } from "@/components/role-badge";
 import { IncentiveDetailView } from "@/components/ui/incentive-detail-view";
+import { COMPANIES, FySelect, INCENTIVE_TYPES, IncentiveFilterGroup, PortalContext, buildCompanyFilterOptions, buildIncentiveDropdownFilters, buildIncentiveTypeFilterOptions, buildMonthFilterOptions, buildUniqueTextFilterOptions, matchesIncentiveDropdownFilters, sortFilterOptionsAscending } from "@/components/ui/incentive-filters";
 import { IncentiveRequestDetailsModal, MyRequestsView } from "@/components/ui/my-requests-view";
+import { PushAlertsControl } from "@/components/ui/push-alerts-control";
 import { Toaster, normalizeToastPayload } from "@/components/ui/toast";
 import { E_INOUT, E_OUT, Highlight, Magnetic, RiseTitle, cardV, fileV, viewV } from "@/components/ui/view-motion";
-import { USER_ROLES, USER_ROLE_OPTIONS, buildDefaultAdminUser } from "@/lib/auth";
+import { USER_ROLES, USER_ROLE_OPTIONS } from "@/lib/auth";
+import { createIncentiveRecord, createWorkspaceUser, deleteIncentiveRecord, deleteWorkspaceUser, dispatchScheduledIncentivesNow, exportIncentivesReportApi, fetchIncentivesList, fetchNotificationsList, fetchWorkspaceSettings, fetchWorkspaceUsers, markAllNotificationsReadApi, markNotificationReadApi, submitIncentiveDecision, updateIncentiveRecord, updateWorkspaceSettings, updateWorkspaceUser, verifierUpdateIncentiveAllocations } from "@/lib/api";
+import { syncAppUnreadBadge } from "@/lib/push";
 import { APP_SECTIONS, canAccessSection, evaluateRouteAccess, getDashboardRouteForUser, getPathForSection, getRoleNavGroups, getRolePermissions, normalizePathname } from "@/lib/rbac";
-import { APPROVAL_STAGES, DAILY_INT_TYPE, VERIFIER_DISPATCH_MODES, VERIFIER_DISPATCH_OPTIONS, applyIncentiveDecision, buildSubmittedIncentive, computeDailyIntShareReward, computeVerifierReleaseAt, countPendingActionsForUser, formatNumericDate, formatScheduledReleaseDate, getDailyIntTierRate, getIncentivesForUser, getStageMeta, isNotificationForUser, isNotificationUnreadForUser, loadAdminSettings, loadIncentives, loadNotifications, markNotificationsReadForUser, releaseDueScheduledIncentives, saveAdminSettings, saveIncentives, saveNotifications } from "@/lib/workflow";
+import { APPROVAL_STAGES, DAILY_INT_TYPE, DEFAULT_ADMIN_SETTINGS, PAYOUT_STATUS_ROLES, VERIFIER_DISPATCH_MODES, VERIFIER_DISPATCH_OPTIONS, computeDailyIntShareReward, computeVerifierReleaseAt, countPendingActionsForUser, formatApprovalDateTime, formatNumericDate, formatRatePctValue, formatScheduledReleaseDate, getDailyIntTierRate, getIncentivesForUser, getIncentiveTypeBadgeClass, getStageMeta, isApprovedForRole, isNotificationForUser, isNotificationUnreadForUser, markNotificationsReadForUser } from "@/lib/workflow";
 
 /* ------------------------------------------------------------------- data */
-
-const ME = "tm";
-
-const PEOPLE = [
-    { id: "tm", name: "Noah Castell", tint: "#f4c9b4" },
-    { id: "ad", name: "Priya Raman", tint: "#f6c6c2" },
-    { id: "ea", name: "Mateo Silva", tint: "#cdeccf" },
-    { id: "io", name: "Hana Kobayashi", tint: "#cfd6f7" },
-    { id: "do", name: "Owen Mercer", tint: "#f5dfb5" },
-    { id: "ss", name: "Sofia Sato", tint: "#e5d3f5" },
-    { id: "mk", name: "Maya Kovac", tint: "#c9ebf0" },
-    { id: "lr", name: "Liam Reyes", tint: "#fde2c4" },
-    { id: "nb", name: "Nadia Bello", tint: "#d8eccb" },
-];
 
 const MONTHS = [
     "January",
@@ -56,24 +46,6 @@ const MONTHS = [
     "November",
     "December",
 ];
-
-const INCENTIVE_TYPES = [
-    { label: "Fresh - Own", rate: 0.05, dot: "bg-sky-400" },
-    { label: "Fresh - Partner", rate: 0.03, dot: "bg-sky-500" },
-    { label: "Ardent", rate: 0.06, dot: "bg-purple-400" },
-    { label: "Renewal", rate: 0.02, dot: "bg-amber-500" },
-    { label: DAILY_INT_TYPE, rate: 2.5, dot: "bg-emerald-500" },
-];
-
-const COMPANIES = [
-    "JC",
-    "ASQ",
-    "ACE",
-    "SS",
-    "NA",
-];
-
-const SEED_INCENTIVES = [];
 
 const TINTS = ["#f6c6c2", "#cdeccf", "#cfd6f7", "#f5dfb5", "#e5d3f5", "#c9ebf0"];
 
@@ -91,6 +63,7 @@ const NAV_GROUPS = [
     },
 ];
 const NAV = NAV_GROUPS.flatMap((g) => g.items);
+const INCENTIVE_DETAIL_HISTORY_KEY = "credflowIncentiveDetail";
 
 /* ----------------------------------------------------------------- helpers */
 
@@ -117,15 +90,20 @@ function Avatar({ name, tint, size = 44, ring }) {
     </span>);
 }
 
-function ViewHead({ title, sub, id, children }) {
+function ViewHead({ title, sub, id, mobileAction, hideChildrenOnMobile = false, children }) {
     return (<div className="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 px-1 sm:mb-5 sm:px-0">
-      <div>
-        <RiseTitle text={title} id={id}/>
-        {sub ? (<motion.p variants={fileV} className="mt-1.5 text-muted-foreground">
+      <div className="w-full min-w-0 sm:w-auto">
+        <div className="flex items-center justify-between gap-3">
+          <RiseTitle text={title} id={id}/>
+          {mobileAction ? (<motion.div variants={fileV} className="shrink-0 sm:hidden">
+              {mobileAction}
+            </motion.div>) : null}
+        </div>
+        {sub ? (<motion.p variants={fileV} className="mt-1.5 hidden text-muted-foreground sm:block">
             {sub}
           </motion.p>) : null}
       </div>
-      {children ? (<motion.div variants={fileV} className="flex w-full flex-wrap gap-3 sm:w-auto [&>*]:flex-1 sm:[&>*]:flex-none">
+      {children ? (<motion.div variants={fileV} className={`${hideChildrenOnMobile ? "hidden sm:flex" : "flex"} w-full min-w-0 max-w-full flex-wrap gap-3 sm:w-auto [&>*]:min-w-0 [&>*]:flex-1 sm:[&>*]:flex-none`}>
           {children}
         </motion.div>) : null}
     </div>);
@@ -147,42 +125,33 @@ const formatDisplayDate = (dateStr) => {
     return Number.isNaN(d.getTime()) ? dateStr : formatNumericDate(d);
 };
 
-const getIncentiveFilterStatusKey = (item, includeUnpaid = false) => {
+const getIncentiveFilterStatusKey = (item, viewerRole = "Admin") => {
+    const isAccounts = viewerRole === "Accounts";
+    const isPayoutRole = PAYOUT_STATUS_ROLES.has(viewerRole);
     if (!item?.approval) {
-        if (item?.state === "pending" || item?.state === "eligible")
-            return "pending";
         if (item?.state === "scheduled")
             return "scheduled";
         if (item?.state === "declined")
             return "declined";
-        return "paid";
+        if (item?.state === "pending" || item?.state === "eligible")
+            return isAccounts ? "unpaid" : "pending";
+        return isPayoutRole ? "paid" : "approved";
     }
     const stageMeta = getStageMeta(item);
     if (stageMeta.state === "scheduled")
         return "scheduled";
-    if (includeUnpaid && stageMeta.stage === APPROVAL_STAGES.ACCOUNTS_PENDING)
-        return "unpaid";
-    if (stageMeta.state === "pending" || stageMeta.state === "eligible")
-        return "pending";
     if (stageMeta.state === "declined")
         return "declined";
-    return "paid";
-};
-
-const buildUniqueTextFilterOptions = (items, getValue, allLabel) => {
-    const byKey = new Map();
-    for (const item of items) {
-        const clean = String(getValue(item) ?? "").trim();
-        if (!clean)
-            continue;
-        const key = clean.toLowerCase();
-        if (!byKey.has(key))
-            byKey.set(key, clean);
+    if (isPayoutRole) {
+        if (stageMeta.state === "paid")
+            return "paid";
+        if (stageMeta.stage === APPROVAL_STAGES.ACCOUNTS_PENDING)
+            return "unpaid";
+        return isAccounts ? "unpaid" : "pending";
     }
-    const sorted = [...byKey.entries()]
-        .sort((a, b) => a[1].localeCompare(b[1]))
-        .map(([value, label]) => ({ value, label }));
-    return [{ value: "all", label: allLabel }, ...sorted];
+    if (isApprovedForRole(item, viewerRole) || stageMeta.state === "paid")
+        return "approved";
+    return "pending";
 };
 
 const isScheduledIncentive = (item) =>
@@ -190,20 +159,187 @@ const isScheduledIncentive = (item) =>
         ? item.approval.stage === APPROVAL_STAGES.VERIFIER_SCHEDULED
         : item?.state === "scheduled";
 
-function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, canEdit = true, canDelete = true, onDialog, onView, onEdit, onDelete, }) {
+const FULL_FILTER_ROLES = new Set(["Admin", "MD", "User", "Verifier", "Accounts"]);
+
+const getDefaultIncentiveStatusFilter = (viewerRole) =>
+    viewerRole === "Accounts" ? ["unpaid"] : [];
+
+function TableSelectionCheckbox({ checked = false, indeterminate = false, onClick, disabled = false, label, title }) {
+    const active = checked || indeterminate;
+    return (<button type="button" role="checkbox" disabled={disabled} aria-checked={checked ? true : indeterminate ? "mixed" : false} aria-label={label} title={title} onClick={onClick} className="fy-focus group grid size-7 cursor-pointer place-items-center rounded-lg transition-colors hover:bg-[var(--fy-soft)]/70 disabled:pointer-events-none disabled:opacity-40">
+        <span aria-hidden="true" className={`grid size-[17px] place-items-center rounded-[5px] border transition-colors ${active ? "border-[var(--fy-600)] bg-[var(--fy-600)] text-white shadow-[0_1px_2px_rgb(19_26_21/0.14)]" : "border-muted-foreground/45 bg-card group-hover:border-[var(--fy-600)]"}`}>
+          {checked ? <Check className="size-3" strokeWidth={2.8}/> : indeterminate ? <Minus className="size-3" strokeWidth={2.8}/> : null}
+        </span>
+      </button>);
+}
+
+function AdminExportPopover({ incentiveIds, selectedCount = 0, onExport }) {
+    const portalRef = useContext(PortalContext);
+    const [open, setOpen] = useState(false);
+    const [busyType, setBusyType] = useState("");
+    const isBusy = Boolean(busyType);
+
+    const triggerOption = async (reportType) => {
+        if (isBusy || !onExport)
+            return;
+        setBusyType(reportType);
+        try {
+            const ok = await onExport({ reportType, incentiveIds });
+            if (ok) {
+                setOpen(false);
+            }
+        }
+        finally {
+            setBusyType("");
+        }
+    };
+
+    const buttonTitle = selectedCount > 0
+        ? `Export ${selectedCount} selected ${selectedCount === 1 ? "row" : "rows"}`
+        : "Export Excel Report";
+
+    return (<Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger type="button" disabled={isBusy} title={buttonTitle} aria-label={buttonTitle} className="fy-focus relative grid size-10 cursor-pointer place-items-center rounded-full border border-[color-mix(in_srgb,var(--fy-600)_26%,var(--border))] bg-[var(--fy-soft)] text-[var(--fy-text)] shadow-[0_2px_6px_rgb(19_26_21/0.06)] transition-[transform,background-color,border-color,box-shadow] duration-150 hover:scale-[1.04] hover:border-[color-mix(in_srgb,var(--fy-600)_42%,var(--border))] hover:bg-[color-mix(in_srgb,var(--fy-soft)_76%,var(--card))] hover:shadow-[0_6px_14px_-7px_color-mix(in_srgb,var(--fy-950)_32%,transparent)] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-70">
+          {isBusy ? (<Loader2 className="size-5 animate-spin"/>) : (<Download className="size-5" strokeWidth={2.1} aria-hidden="true"/>)}
+          {selectedCount > 0 ? (<span className="pointer-events-none absolute -top-1.5 -right-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full border-2 border-card bg-[var(--fy-600)] px-1 text-[10px] font-bold leading-none tabular-nums text-white shadow-sm">
+              {selectedCount}
+            </span>) : null}
+      </PopoverTrigger>
+      <PopoverContent container={portalRef} side="bottom" align="end" sideOffset={8} className="w-56 gap-1 rounded-2xl border border-border bg-popover p-1.5 text-popover-foreground shadow-[var(--fy-pop,0_16px_40px_-12px_rgb(19_26_21/0.25))]">
+        <button type="button" disabled={isBusy} onClick={() => triggerOption("incentive_report")} className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-60">
+          {busyType === "incentive_report" ? (<Loader2 className="h-4 w-4 shrink-0 animate-spin text-emerald-600 dark:text-emerald-400"/>) : (<FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"/>)}
+          <span className="flex-1 truncate">Incentive Report</span>
+        </button>
+        <button type="button" disabled={isBusy} onClick={() => triggerOption("pending_report")} className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-60">
+          {busyType === "pending_report" ? (<Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-600 dark:text-amber-400"/>) : (<FileSpreadsheet className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"/>)}
+          <span className="flex-1 truncate">Pending Report</span>
+        </button>
+      </PopoverContent>
+    </Popover>);
+}
+
+function AdminExportMenu({ incentiveIds, selectedCount = 0, onExport }) {
+    return <AdminExportPopover incentiveIds={incentiveIds} selectedCount={selectedCount} onExport={onExport}/>;
+}
+
+function MobileAdminExportMenu({ incentiveIds, selectedCount = 0, onExport, accent, dark }) {
+    const [open, setOpen] = useState(false);
+    const [busyType, setBusyType] = useState("");
+    const rootRef = useRef(null);
+    const menuRef = useRef(null);
+    useEffect(() => {
+        if (!open)
+            return undefined;
+        const handlePointerDown = (event) => {
+            if (
+                !rootRef.current?.contains(event.target) &&
+                !menuRef.current?.contains(event.target)
+            )
+                setOpen(false);
+        };
+        const handleKeyDown = (event) => {
+            if (event.key === "Escape")
+                setOpen(false);
+        };
+        document.addEventListener("pointerdown", handlePointerDown);
+        document.addEventListener("keydown", handleKeyDown);
+        return () => {
+            document.removeEventListener("pointerdown", handlePointerDown);
+            document.removeEventListener("keydown", handleKeyDown);
+        };
+    }, [open]);
+    if (typeof document === "undefined")
+        return null;
+    const isBusy = Boolean(busyType);
+    const exportReport = async (reportType) => {
+        if (isBusy || !onExport)
+            return;
+        setBusyType(reportType);
+        try {
+            if (await onExport({ reportType, incentiveIds }))
+                setOpen(false);
+        }
+        finally {
+            setBusyType("");
+        }
+    };
+    const buttonTitle = selectedCount > 0
+        ? `Export ${selectedCount} selected ${selectedCount === 1 ? "row" : "rows"}`
+        : "Export Excel Report";
+    return createPortal(
+        <>
+          {open ? (
+            <div
+              className={`fy-root fy-floating-root ${dark ? "fy-dark" : ""} fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom)+68px)] z-[46] bg-transparent sm:right-6 lg:hidden`}
+              style={{ "--fy-a": accent, background: "transparent" }}
+            >
+              <div
+                ref={menuRef}
+                role="menu"
+                aria-label="Export reports"
+                className="flex max-h-[min(50dvh,12rem)] w-[min(14rem,calc(100vw-2rem))] flex-col gap-1 overflow-y-auto rounded-2xl border border-border bg-popover p-1.5 text-popover-foreground shadow-[var(--fy-pop,0_16px_40px_-12px_rgb(19_26_21/0.25))]"
+              >
+                <button type="button" role="menuitem" disabled={isBusy} onClick={() => exportReport("incentive_report")} className="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-60">
+                  {busyType === "incentive_report" ? <Loader2 className="size-4 shrink-0 animate-spin text-emerald-600 dark:text-emerald-400"/> : <FileSpreadsheet className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"/>}
+                  <span>Incentive Report</span>
+                </button>
+                <button type="button" role="menuitem" disabled={isBusy} onClick={() => exportReport("pending_report")} className="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-60">
+                  {busyType === "pending_report" ? <Loader2 className="size-4 shrink-0 animate-spin text-amber-600 dark:text-amber-400"/> : <FileSpreadsheet className="size-4 shrink-0 text-amber-600 dark:text-amber-400"/>}
+                  <span>Pending Report</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <motion.div
+            ref={rootRef}
+            initial={{ opacity: 0, y: 16, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.45, delay: 0.24, ease: E_OUT }}
+            className={`fy-root fy-floating-root ${dark ? "fy-dark" : ""} fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-[45] bg-transparent sm:right-6 lg:hidden`}
+            style={{ "--fy-a": accent, background: "transparent" }}
+          >
+            <button type="button" disabled={isBusy} title={buttonTitle} aria-label={buttonTitle} aria-expanded={open} onClick={() => setOpen((prev) => !prev)} className="fy-primary relative grid size-[52px] cursor-pointer place-items-center overflow-visible rounded-[16px] text-[#f2f8f4] shadow-none transition-[transform,filter] duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fy-600)] hover:scale-[1.03] hover:brightness-[1.06] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-70 sm:size-[56px] sm:rounded-[18px]">
+              {isBusy ? <Loader2 className="size-6 animate-spin"/> : <Download className="size-6" strokeWidth={2.1} aria-hidden="true"/>}
+              {selectedCount > 0 ? (
+                <span className="pointer-events-none absolute -top-1.5 -right-1.5 grid h-5 min-w-5 place-items-center rounded-full border-2 border-background bg-foreground px-1 text-[10.5px] font-bold leading-none tabular-nums text-background shadow-sm">
+                  {selectedCount}
+                </span>
+              ) : null}
+            </button>
+          </motion.div>
+        </>,
+        document.body
+    );
+}
+
+function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, canEdit = true, canDelete = true, onDialog, onView, onEdit, onDelete, onDispatchNow, onExport, accent, dark, }) {
     const isAccountsView = viewerRole === "Accounts";
+    const isPayoutRoleView = PAYOUT_STATUS_ROLES.has(viewerRole);
     const isPartnerView = viewerRole === "Partner";
     const isAdminView = viewerRole === "Admin";
-    const hasDropdownFilters = isPartnerView || isAdminView;
+    const isFullFilterView = FULL_FILTER_ROLES.has(viewerRole);
+    const showPartnerColumn = !isPartnerView;
+    const hasDropdownFilters = isPartnerView || isFullFilterView;
+    const showAdminExport = canCreate && isAdminView;
     const hasActions = canEdit || canDelete;
-    const [statusTab, setStatusTab] = useState("all");
-    const [companyFilter, setCompanyFilter] = useState("all");
-    const [recipientFilter, setRecipientFilter] = useState("all");
-    const [partnerFilter, setPartnerFilter] = useState("all");
-    const [typeFilter, setTypeFilter] = useState("all");
-    const [statusFilter, setStatusFilter] = useState("all");
+    const emptyColSpan = 9 + (showPartnerColumn ? 1 : 0) + (hasActions ? 1 : 0) + (showAdminExport ? 1 : 0);
+    const [companyFilter, setCompanyFilter] = useState([]);
+    const [recipientFilter, setRecipientFilter] = useState([]);
+    const [partnerFilter, setPartnerFilter] = useState([]);
+    const [typeFilter, setTypeFilter] = useState([]);
+    const [monthFilter, setMonthFilter] = useState([]);
+    const [statusFilter, setStatusFilter] = useState(() =>
+        getDefaultIncentiveStatusFilter(viewerRole)
+    );
+    const [selectedIds, setSelectedIds] = useState([]);
+    const [prevViewerRole, setPrevViewerRole] = useState(viewerRole);
+    if (prevViewerRole !== viewerRole) {
+        setPrevViewerRole(viewerRole);
+        setStatusFilter(getDefaultIncentiveStatusFilter(viewerRole));
+        setSelectedIds([]);
+    }
     const [page, setPage] = useState(1);
-    const filterKey = `${q}:${statusTab}:${companyFilter}:${recipientFilter}:${partnerFilter}:${typeFilter}:${statusFilter}:${viewerRole}`;
+    const filterKey = `${q}:${companyFilter.join(",")}:${recipientFilter.join(",")}:${partnerFilter.join(",")}:${typeFilter.join(",")}:${monthFilter.join(",")}:${statusFilter.join(",")}:${viewerRole}`;
     const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
     if (prevFilterKey !== filterKey) {
         setPrevFilterKey(filterKey);
@@ -217,66 +353,58 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
         scheduled: "bg-[#e0f2fe] text-[#0369a1] dark:bg-[#102d40] dark:text-[#7dd3fc]",
         declined: "bg-[var(--fy-rose-bg)] text-[var(--fy-rose)]",
     };
-    const stateLabel = {
-        paid: "Paid",
-        eligible: "Eligible",
-        pending: "Pending",
-        scheduled: "Scheduled",
-        declined: "Declined",
-    };
-    const getDisplayStatus = (item) => {
+    const getDisplayStatusMeta = (item) => {
         if (!item?.approval) {
-            if (isAccountsView && (item?.state === "pending" || item?.state === "eligible")) {
-                return "Unpaid";
+            if (item?.state === "scheduled") {
+                return { label: "Scheduled", cls: stateCls.scheduled };
             }
-            return stateLabel[item?.state] ?? "Paid";
+            if (item?.state === "declined") {
+                return { label: "Declined", cls: stateCls.declined };
+            }
+            if (item?.state === "pending" || item?.state === "eligible") {
+                return {
+                    label: isAccountsView ? "Unpaid" : "Pending",
+                    cls: stateCls[item?.state] ?? stateCls.pending,
+                };
+            }
+            return {
+                label: isPayoutRoleView ? "Paid" : "Approved",
+                cls: stateCls.paid,
+            };
         }
         const stageMeta = getStageMeta(item);
         if (stageMeta.state === "scheduled") {
-            return "Scheduled";
+            return { label: "Scheduled", cls: stateCls.scheduled };
         }
-        if (
-            stageMeta.stage === APPROVAL_STAGES.ACCOUNTS_PENDING &&
-            (isAccountsView || viewerRole === "Admin" || viewerRole === "User")
-        ) {
-            return "Unpaid";
+        if (stageMeta.state === "declined") {
+            return { label: "Declined", cls: stateCls.declined };
         }
-        if (stageMeta.state === "pending" || stageMeta.state === "eligible") {
-            return isAccountsView ? "Unpaid" : "Pending";
+        if (isPayoutRoleView) {
+            if (stageMeta.state === "paid") {
+                return { label: "Paid", cls: stateCls.paid };
+            }
+            if (stageMeta.stage === APPROVAL_STAGES.ACCOUNTS_PENDING) {
+                return { label: "Unpaid", cls: stateCls.eligible };
+            }
+            return {
+                label: isAccountsView ? "Unpaid" : "Pending",
+                cls: stateCls[stageMeta.state] ?? stateCls.pending,
+            };
         }
-        return stageMeta.label;
-    };
-    const getAccountsFilterKey = (item) => {
-        const stage = item?.approval?.stage;
-        const stageMeta = item?.approval ? getStageMeta(item) : null;
-        if (stage === APPROVAL_STAGES.ACCOUNTS_DECLINED || stageMeta?.state === "declined" || item?.state === "declined") {
-            return "rejected";
+        if (isApprovedForRole(item, viewerRole) || stageMeta.state === "paid") {
+            return { label: "Approved", cls: stateCls.paid };
         }
-        if (stage === APPROVAL_STAGES.ACCOUNTS_PAID || stage === APPROVAL_STAGES.MD_APPROVED || stageMeta?.state === "paid" || item?.state === "paid") {
-            return "paid";
-        }
-        return "unpaid";
+        return {
+            label: "Pending",
+            cls: stateCls[stageMeta.state] ?? stateCls.pending,
+        };
     };
 
-    const rows = incentives.every((x) => Array.isArray(x.allocations)) ? incentives : SEED_INCENTIVES;
-    const companyOptions = useMemo(() => {
-        const seen = new Set();
-        const opts = [{ value: "all", label: "All Companies" }];
-        const pushCompany = (code) => {
-            const clean = String(code ?? "").trim().toUpperCase();
-            if (!clean || seen.has(clean))
-                return;
-            seen.add(clean);
-            opts.push({ value: clean, label: clean });
-        };
-        for (const c of COMPANIES)
-            pushCompany(c);
-        for (const item of rows) {
-            for (const a of item.allocations ?? [])
-                pushCompany(a?.company);
-        }
-        return opts;
-    }, [rows]);
+    const rows = useMemo(
+        () => (incentives.every((x) => Array.isArray(x.allocations)) ? incentives : []),
+        [incentives]
+    );
+    const companyOptions = useMemo(() => buildCompanyFilterOptions(rows), [rows]);
     const recipientOptions = useMemo(
         () => buildUniqueTextFilterOptions(rows, (item) => item?.recipient, "All Recipients"),
         [rows]
@@ -285,85 +413,72 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
         () => buildUniqueTextFilterOptions(rows, (item) => item?.partner, "All Partners"),
         [rows]
     );
-    const incentiveTypeOptions = useMemo(() => {
-        const seen = new Set();
-        const opts = [{ value: "all", label: "All Incentive Types" }];
-        for (const t of INCENTIVE_TYPES) {
-            const key = t.label.toLowerCase();
-            seen.add(key);
-            opts.push({ value: key, label: t.label, dot: t.dot });
-        }
-        for (const item of rows) {
-            const clean = String(item?.incentiveType || "Fresh - Own").trim();
-            const key = clean.toLowerCase();
-            if (!clean || seen.has(key))
-                continue;
-            seen.add(key);
-            opts.push({ value: key, label: clean });
-        }
-        return opts;
-    }, [rows]);
+    const incentiveTypeOptions = useMemo(() => buildIncentiveTypeFilterOptions(rows), [rows]);
+    const monthOptions = useMemo(() => buildMonthFilterOptions(rows), [rows]);
     const statusOptions = useMemo(() => {
-        const opts = [
-            { value: "all", label: "All Statuses" },
-            { value: "pending", label: "Pending", dot: "bg-[var(--fy-amber)]" },
-        ];
-        if (isAdminView) {
-            opts.push({ value: "unpaid", label: "Unpaid", dot: "bg-[var(--fy-amber)]" });
-        }
-        if (isAdminView || rows.some((item) => getIncentiveFilterStatusKey(item, isAdminView) === "scheduled")) {
+        const opts = isAccountsView
+            ? [
+                { value: "unpaid", label: "Unpaid", dot: "bg-[var(--fy-amber)]" },
+                { value: "paid", label: "Paid", dot: "bg-[var(--fy-600)]" },
+                { value: "declined", label: "Declined", dot: "bg-[var(--fy-rose)]" },
+            ]
+            : isPayoutRoleView
+                ? [
+                    { value: "pending", label: "Pending", dot: "bg-[var(--fy-amber)]" },
+                    { value: "unpaid", label: "Unpaid", dot: "bg-[var(--fy-amber)]" },
+                    { value: "paid", label: "Paid", dot: "bg-[var(--fy-600)]" },
+                    { value: "declined", label: "Declined", dot: "bg-[var(--fy-rose)]" },
+                ]
+                : [
+                    { value: "pending", label: "Pending", dot: "bg-[var(--fy-amber)]" },
+                    { value: "approved", label: "Approved", dot: "bg-[var(--fy-600)]" },
+                    { value: "declined", label: "Declined", dot: "bg-[var(--fy-rose)]" },
+                ];
+        if (isAdminView || rows.some((item) => getIncentiveFilterStatusKey(item, viewerRole) === "scheduled")) {
             opts.push({
                 value: "scheduled",
                 label: "Scheduled",
                 dot: "bg-[#0284c7] dark:bg-[#7dd3fc]",
             });
         }
-        opts.push(
-            { value: "paid", label: "Paid", dot: "bg-[var(--fy-600)]" },
-            { value: "declined", label: "Declined", dot: "bg-[var(--fy-rose)]" }
-        );
-        return opts;
-    }, [isAdminView, rows]);
+        return sortFilterOptionsAscending("All Statuses", opts);
+    }, [isAccountsView, isAdminView, isPayoutRoleView, rows, viewerRole]);
     const hasActiveDropdownFilters =
         hasDropdownFilters &&
-        (companyFilter !== "all" ||
-            recipientFilter !== "all" ||
-            statusFilter !== "all" ||
-            (isAdminView && (partnerFilter !== "all" || typeFilter !== "all")));
+        (companyFilter.length > 0 ||
+            recipientFilter.length > 0 ||
+            typeFilter.length > 0 ||
+            (isAdminView && monthFilter.length > 0) ||
+            statusFilter.length > 0 ||
+            (isFullFilterView && partnerFilter.length > 0));
     const resetDropdownFilters = () => {
-        setCompanyFilter("all");
-        setRecipientFilter("all");
-        setPartnerFilter("all");
-        setTypeFilter("all");
-        setStatusFilter("all");
+        setCompanyFilter([]);
+        setRecipientFilter([]);
+        setPartnerFilter([]);
+        setTypeFilter([]);
+        setMonthFilter([]);
+        setStatusFilter([]);
     };
 
     const shown = rows.filter((item) => {
-        if (isAccountsView && statusTab !== "all" && getAccountsFilterKey(item) !== statusTab) {
-            return false;
-        }
         if (hasDropdownFilters) {
-            if (companyFilter !== "all") {
-                const matchesCompany = (item.allocations ?? []).some((a) => String(a?.company || "").trim().toUpperCase() === companyFilter);
-                if (!matchesCompany)
-                    return false;
-            }
-            if (recipientFilter !== "all" && String(item?.recipient || "").trim().toLowerCase() !== recipientFilter) {
+            if (!matchesIncentiveDropdownFilters(item, {
+                companyFilter,
+                recipientFilter,
+                partnerFilter,
+                typeFilter,
+                monthFilter: isAdminView ? monthFilter : [],
+                includePartner: isFullFilterView,
+            })) {
                 return false;
             }
-            if (isAdminView && partnerFilter !== "all" && String(item?.partner || "").trim().toLowerCase() !== partnerFilter) {
-                return false;
-            }
-            if (isAdminView && typeFilter !== "all" && String(item?.incentiveType || "Fresh - Own").trim().toLowerCase() !== typeFilter) {
-                return false;
-            }
-            if (statusFilter !== "all" && getIncentiveFilterStatusKey(item, isAdminView) !== statusFilter) {
+            if (statusFilter.length > 0 && !statusFilter.includes(getIncentiveFilterStatusKey(item, viewerRole))) {
                 return false;
             }
         }
         if (q) {
             const companies = (item.allocations ?? []).map((a) => a.company).join(" ");
-            const hay = `${item.recipient ?? ""} ${item.clientName ?? ""} ${item.partner ?? ""} ${item.incentiveType ?? ""} ${companies} ${item.state} ${getDisplayStatus(item)}`.toLowerCase();
+            const hay = `${item.recipient ?? ""} ${item.clientName ?? ""} ${item.partner ?? ""} ${item.incentiveType ?? ""} ${companies} ${getDisplayStatusMeta(item).label}`.toLowerCase();
             if (!hay.includes(q))
                 return false;
         }
@@ -373,124 +488,307 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
     const safePage = Math.min(page, totalPages);
     const startIdx = (safePage - 1) * TABLE_PAGE_SIZE;
     const paged = shown.slice(startIdx, startIdx + TABLE_PAGE_SIZE);
-    const accountsFilterTabs = [
-        { id: "all", label: "All" },
-        { id: "unpaid", label: "Unpaid" },
-        { id: "paid", label: "Paid" },
-        { id: "rejected", label: "Rejected" },
-    ];
+
+    const [dispatchingNow, setDispatchingNow] = useState(false);
+    const longPressTimerRef = useRef(null);
+    const longPressStartRef = useRef(null);
+    const suppressClickIdRef = useRef(null);
+    const suppressClickResetRef = useRef(null);
+
+    const clearLongPress = useCallback(() => {
+        if (longPressTimerRef.current !== null) {
+            window.clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+        }
+        longPressStartRef.current = null;
+    }, []);
+
+    useEffect(() => () => {
+        clearLongPress();
+        if (suppressClickResetRef.current !== null) {
+            window.clearTimeout(suppressClickResetRef.current);
+            suppressClickResetRef.current = null;
+        }
+    }, [clearLongPress]);
+
+    const scheduledShown = shown.filter((item) => isScheduledIncentive(item));
+    const validSelectedIds = useMemo(() => {
+        const selectableRows = showAdminExport ? rows : rows.filter(isScheduledIncentive);
+        const selectableSet = new Set(selectableRows.map((item) => item.id));
+        return selectedIds.filter((id) => selectableSet.has(id));
+    }, [selectedIds, rows, showAdminExport]);
+    const selectedIdSet = useMemo(() => new Set(validSelectedIds), [validSelectedIds]);
+    const selectedScheduledIds = rows
+        .filter((item) => selectedIdSet.has(item.id) && isScheduledIncentive(item))
+        .map((item) => item.id);
+    const isSelectMode = (showAdminExport || canCreate) && validSelectedIds.length > 0;
+
+    const shownIncentiveIds = shown.map((item) => item.id);
+    const shownIdSet = new Set(shownIncentiveIds);
+    const shownSelectedCount = shown.reduce((count, item) => count + (selectedIdSet.has(item.id) ? 1 : 0), 0);
+    const allShownSelected = shown.length > 0 && shownSelectedCount === shown.length;
+    const someShownSelected = shownSelectedCount > 0 && !allShownSelected;
+    const orderedSelectedIds = (() => {
+        if (validSelectedIds.length === 0)
+            return [];
+        const shownSelected = shown
+            .filter((item) => selectedIdSet.has(item.id))
+            .map((item) => item.id);
+        const shownSelectedSet = new Set(shownSelected);
+        const extraSelected = rows
+            .filter((item) => selectedIdSet.has(item.id) && !shownSelectedSet.has(item.id))
+            .map((item) => item.id);
+        return [...shownSelected, ...extraSelected];
+    })();
+    const exportIncentiveIds = validSelectedIds.length > 0 ? orderedSelectedIds : shownIncentiveIds;
+    const exportSelectedCount = validSelectedIds.length;
+
+    const toggleSelectedId = (id) => {
+        setSelectedIds((prev) =>
+            prev.includes(id) ? prev.filter((itemId) => itemId !== id) : [...prev, id]
+        );
+    };
+
+    const selectAllShown = () => {
+        setSelectedIds((prev) => {
+            const next = new Set(prev);
+            shownIncentiveIds.forEach((id) => next.add(id));
+            return Array.from(next);
+        });
+    };
+
+    const toggleAllShown = () => {
+        if (shown.length === 0)
+            return;
+        if (allShownSelected) {
+            setSelectedIds((prev) => prev.filter((id) => !shownIdSet.has(id)));
+            return;
+        }
+        selectAllShown();
+    };
+
+    const getMobileLongPressProps = (item, isRowScheduled) => {
+        const allowHold = showAdminExport || (canCreate && isRowScheduled);
+        if (!allowHold)
+            return {};
+        return {
+            onPointerDown: (e) => {
+                if (e.target?.closest?.("button, input, a"))
+                    return;
+                if (e.pointerType === "mouse" && e.button !== 0)
+                    return;
+                clearLongPress();
+                longPressStartRef.current = { x: e.clientX, y: e.clientY };
+                longPressTimerRef.current = window.setTimeout(() => {
+                    longPressTimerRef.current = null;
+                    longPressStartRef.current = null;
+                    suppressClickIdRef.current = item.id;
+                    if (suppressClickResetRef.current !== null) {
+                        window.clearTimeout(suppressClickResetRef.current);
+                    }
+                    suppressClickResetRef.current = window.setTimeout(() => {
+                        suppressClickIdRef.current = null;
+                        suppressClickResetRef.current = null;
+                    }, 800);
+                    setSelectedIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+                    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+                        navigator.vibrate(16);
+                    }
+                }, 450);
+            },
+            onPointerMove: (e) => {
+                if (!longPressStartRef.current || longPressTimerRef.current === null)
+                    return;
+                if (Math.hypot(e.clientX - longPressStartRef.current.x, e.clientY - longPressStartRef.current.y) > 10) {
+                    clearLongPress();
+                }
+            },
+            onPointerUp: clearLongPress,
+            onPointerCancel: clearLongPress,
+            onContextMenu: (e) => {
+                e.preventDefault();
+            },
+        };
+    };
+
+    const handleMobileRowActivate = (item, isRowScheduled) => {
+        if (suppressClickIdRef.current === item.id) {
+            suppressClickIdRef.current = null;
+            if (suppressClickResetRef.current !== null) {
+                window.clearTimeout(suppressClickResetRef.current);
+                suppressClickResetRef.current = null;
+            }
+            return;
+        }
+        suppressClickIdRef.current = null;
+        if (isSelectMode) {
+            if (showAdminExport || isRowScheduled) {
+                toggleSelectedId(item.id);
+            }
+            return;
+        }
+        onView(item);
+    };
+
+    const handleDesktopRowActivate = (item) => {
+        onView(item);
+    };
+
+    const handleBulkSendImmediately = async () => {
+        if (!selectedScheduledIds.length || dispatchingNow || !onDispatchNow)
+            return;
+        setDispatchingNow(true);
+        try {
+            const ok = await onDispatchNow(selectedScheduledIds);
+            if (ok) {
+                const dispatchedSet = new Set(selectedScheduledIds);
+                setSelectedIds((prev) => prev.filter((id) => !dispatchedSet.has(id)));
+            }
+        }
+        finally {
+            setDispatchingNow(false);
+        }
+    };
+
+    const filterPrefix = isPartnerView ? "fy-partner-filter" : `fy-${String(viewerRole || "admin").toLowerCase()}-filter`;
+    const dropdownFilters = hasDropdownFilters ? buildIncentiveDropdownFilters({
+        prefix: filterPrefix,
+        includePartner: isFullFilterView,
+        showReset: hasActiveDropdownFilters,
+        recipientFilter,
+        onRecipientChange: setRecipientFilter,
+        recipientOptions,
+        partnerFilter,
+        onPartnerChange: setPartnerFilter,
+        partnerOptions,
+        typeFilter,
+        onTypeChange: setTypeFilter,
+        typeOptions: incentiveTypeOptions,
+        companyFilter,
+        onCompanyChange: setCompanyFilter,
+        companyOptions,
+        statusFilter,
+        onStatusChange: setStatusFilter,
+        statusOptions,
+        monthFilter,
+        onMonthChange: setMonthFilter,
+        monthOptions: isAdminView ? monthOptions : undefined,
+    }) : [];
+
+    const inlineHeaderFilters = hasDropdownFilters && !canCreate;
+    const filterGroupAriaLabel = `Filter ${String(viewerRole || "admin").toLowerCase()} incentives`;
+
+    const mobileCreateAction = canCreate ? (<Magnetic size="sm" className="fy-primary !px-3.5 !text-[12.5px]" onClick={() => onDialog("incentive")}>
+        <Plus className="h-4 w-4"/>
+        New Incentive
+      </Magnetic>) : null;
 
     return (<>
-      <ViewHead title="Incentive" sub="Disbursed loan allocations, commission rates and staff rewards." id="fy-h-incentive">
-        {isPartnerView ? (<div role="group" aria-label="Filter partner incentives" className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
-            <div className="min-w-0 sm:w-[158px]">
-              <FySelect id="fy-partner-filter-company" ariaLabel="Filter by Company Name" variant="compact" value={companyFilter} onValueChange={(next) => setCompanyFilter(next || "all")} placeholder="All Companies" leading={<Building2 className="size-3.5 flex-none text-muted-foreground" strokeWidth={1.8}/>} options={companyOptions}/>
-            </div>
-            <div className="min-w-0 sm:w-[172px]">
-              <FySelect id="fy-partner-filter-recipient" ariaLabel="Filter by Recipient" variant="compact" value={recipientFilter} onValueChange={(next) => setRecipientFilter(next || "all")} placeholder="All Recipients" leading={<UserRound className="size-3.5 flex-none text-muted-foreground" strokeWidth={1.8}/>} options={recipientOptions}/>
-            </div>
-            <div className={`min-w-0 sm:w-[152px] ${hasActiveDropdownFilters ? "" : "col-span-2 sm:col-span-1"}`}>
-              <FySelect id="fy-partner-filter-status" ariaLabel="Filter by Status" variant="compact" value={statusFilter} onValueChange={(next) => setStatusFilter(next || "all")} placeholder="All Statuses" leading={<ListFilter className="size-3.5 flex-none text-muted-foreground" strokeWidth={1.8}/>} options={statusOptions}/>
-            </div>
-            {hasActiveDropdownFilters ? (<button type="button" onClick={resetDropdownFilters} className="fy-focus inline-flex h-9 items-center justify-center rounded-xl border border-border/80 bg-card px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
-                Reset
-              </button>) : null}
-          </div>) : null}
-        {isAccountsView ? (<div role="tablist" aria-label="Filter incentives by status" className="grid w-full grid-cols-4 items-center gap-1 rounded-2xl border border-border/80 bg-card p-1 shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] sm:inline-flex sm:w-auto">
-            {accountsFilterTabs.map((item) => {
-                const active = statusTab === item.id;
-                return (<button key={item.id} type="button" role="tab" aria-selected={active} onClick={() => setStatusTab(item.id)} className={`fy-focus inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[12.5px] font-medium transition-colors sm:px-3 sm:text-[13px] ${active
-                        ? "bg-[var(--fy-soft)] font-semibold text-[var(--fy-text)]"
-                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}>
-                  <span>{item.label}</span>
-                </button>);
-            })}
-          </div>) : null}
-        {canCreate ? (<Magnetic className="fy-primary w-full sm:w-auto" onClick={() => onDialog("incentive")}>
-            <Plus className="h-5 w-5"/>
-            New Incentive
-          </Magnetic>) : null}
+      <ViewHead title="Incentive" sub="Disbursed loan allocations, commission rates and staff rewards." id="fy-h-incentive" mobileAction={mobileCreateAction} hideChildrenOnMobile={canCreate && !inlineHeaderFilters}>
+        {inlineHeaderFilters || canCreate ? (<>
+          {inlineHeaderFilters ? (<IncentiveFilterGroup ariaLabel={filterGroupAriaLabel} filters={dropdownFilters} showReset={hasActiveDropdownFilters} onReset={resetDropdownFilters} className="w-full 2xl:w-auto"/>) : null}
+          {canCreate ? (<div className="flex w-full items-center gap-2.5 sm:w-auto">
+              <Magnetic className="fy-primary w-full sm:w-auto" onClick={() => onDialog("incentive")}>
+                <Plus className="h-5 w-5"/>
+                New Incentive
+              </Magnetic>
+              {showAdminExport ? <div className="hidden lg:block"><AdminExportMenu incentiveIds={exportIncentiveIds} selectedCount={exportSelectedCount} onExport={onExport}/></div> : null}
+            </div>) : null}
+        </>) : null}
       </ViewHead>
 
-      {isAdminView ? (<div role="group" aria-label="Filter admin incentives" className="mb-3.5 grid grid-cols-2 gap-2 px-1 sm:flex sm:flex-wrap sm:items-center sm:justify-end sm:px-0">
-          <div className="min-w-0 sm:w-[158px]">
-            <FySelect id="fy-admin-filter-recipient" ariaLabel="Filter by Recipient" variant="compact" value={recipientFilter} onValueChange={(next) => setRecipientFilter(next || "all")} placeholder="All Recipients" leading={<UserRound className="size-3.5 flex-none text-muted-foreground" strokeWidth={1.8}/>} options={recipientOptions}/>
+      {showAdminExport ? <MobileAdminExportMenu incentiveIds={exportIncentiveIds} selectedCount={exportSelectedCount} onExport={onExport} accent={accent} dark={dark}/> : null}
+
+      {hasDropdownFilters && !inlineHeaderFilters ? (<motion.div variants={fileV} className="mb-3.5 px-1 sm:px-0">
+          <IncentiveFilterGroup ariaLabel={filterGroupAriaLabel} filters={dropdownFilters} showReset={hasActiveDropdownFilters} onReset={resetDropdownFilters} align="start"/>
+        </motion.div>) : null}
+
+      {isSelectMode ? (
+        <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: E_OUT }} role="region" aria-label="Selected incentives" className="sticky top-2 z-20 mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-[16px] border border-[color-mix(in_srgb,var(--fy-600)_32%,transparent)] bg-[var(--fy-soft)] px-3.5 py-2.5 shadow-[var(--fy-shadow)] sm:px-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--fy-text)]">
+              <Check className="size-4" strokeWidth={2.4}/>
+              {validSelectedIds.length} selected
+            </span>
+            {showAdminExport ? (
+              !allShownSelected && shown.length > 0 ? (
+                <button type="button" onClick={selectAllShown} className="fy-focus rounded-md bg-card/85 px-2.5 py-1 text-[11.5px] font-medium text-foreground transition-colors hover:bg-card">
+                  Select all ({shown.length})
+                </button>
+              ) : null
+            ) : scheduledShown.length > validSelectedIds.length ? (
+              <button type="button" onClick={() => setSelectedIds(scheduledShown.map((item) => item.id))} className="fy-focus rounded-md bg-card/85 px-2.5 py-1 text-[11.5px] font-medium text-foreground transition-colors hover:bg-card">
+                Select all ({scheduledShown.length})
+              </button>
+            ) : null}
+            <button type="button" onClick={() => setSelectedIds([])} className="fy-focus inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-card/70 hover:text-foreground">
+              <X className="size-3.5"/>
+              Cancel
+            </button>
           </div>
-          <div className="min-w-0 sm:w-[154px]">
-            <FySelect id="fy-admin-filter-partner" ariaLabel="Filter by Partner" variant="compact" value={partnerFilter} onValueChange={(next) => setPartnerFilter(next || "all")} placeholder="All Partners" leading={<Users className="size-3.5 flex-none text-muted-foreground" strokeWidth={1.8}/>} options={partnerOptions}/>
-          </div>
-          <div className="min-w-0 sm:w-[178px]">
-            <FySelect id="fy-admin-filter-type" ariaLabel="Filter by Incentive Type" variant="compact" value={typeFilter} onValueChange={(next) => setTypeFilter(next || "all")} placeholder="All Incentive Types" leading={<Award className="size-3.5 flex-none text-muted-foreground" strokeWidth={1.8}/>} options={incentiveTypeOptions}/>
-          </div>
-          <div className="min-w-0 sm:w-[148px]">
-            <FySelect id="fy-admin-filter-company" ariaLabel="Filter by Company Name" variant="compact" value={companyFilter} onValueChange={(next) => setCompanyFilter(next || "all")} placeholder="All Companies" leading={<Building2 className="size-3.5 flex-none text-muted-foreground" strokeWidth={1.8}/>} options={companyOptions}/>
-          </div>
-          <div className={`min-w-0 sm:w-[144px] ${hasActiveDropdownFilters ? "" : "col-span-2 sm:col-span-1"}`}>
-            <FySelect id="fy-admin-filter-status" ariaLabel="Filter by Status" variant="compact" value={statusFilter} onValueChange={(next) => setStatusFilter(next || "all")} placeholder="All Statuses" leading={<ListFilter className="size-3.5 flex-none text-muted-foreground" strokeWidth={1.8}/>} options={statusOptions}/>
-          </div>
-          {hasActiveDropdownFilters ? (<button type="button" onClick={resetDropdownFilters} className="fy-focus inline-flex h-9 items-center justify-center rounded-xl border border-border/80 bg-card px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
-              Reset
-            </button>) : null}
-        </div>) : null}
+          {selectedScheduledIds.length > 0 ? (
+            <button type="button" disabled={dispatchingNow} onClick={handleBulkSendImmediately} className="fy-primary fy-focus inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-[12.5px] font-semibold shadow-sm transition-opacity disabled:opacity-60">
+              <Send className="size-3.5" strokeWidth={2.1}/>
+              {dispatchingNow ? "Sending…" : `Send Immediately (${selectedScheduledIds.length})`}
+            </button>
+          ) : null}
+        </motion.div>
+      ) : null}
 
       <Card label="Incentive payouts" className="!p-0 flex flex-col overflow-hidden border border-border/80">
         {/* Mobile card list */}
         <div className="divide-y divide-border/70 md:hidden">
           {paged.map((item, idx) => {
             const rowNum = startIdx + idx + 1;
-            const allocs = item.allocations ?? [];
-            const primaryCompany = allocs[0]?.company ?? "—";
-            const extraShares = Math.max(0, allocs.length - 1);
             const recipientName = item.recipient || "Member";
             const isRowScheduled = isScheduledIncentive(item);
-            return (<div key={item.id} role="button" tabIndex={0} aria-label={`Open details for ${recipientName}, ${item.clientName || "client"}`} onClick={() => onView(item)} onKeyDown={(e) => {
+            const isRowSelectableMobile = showAdminExport || (canCreate && isRowScheduled);
+            const isRowSelected = selectedIdSet.has(item.id);
+            const statusMeta = getDisplayStatusMeta(item);
+            return (<div key={item.id} role="button" tabIndex={0} aria-label={`Open details for ${recipientName}, ${item.clientName || "client"}`} aria-pressed={isSelectMode && isRowSelectableMobile ? isRowSelected : undefined} {...getMobileLongPressProps(item, isRowScheduled)} onClick={() => handleMobileRowActivate(item, isRowScheduled)} onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    onView(item);
+                    handleMobileRowActivate(item, isRowScheduled);
                 }
-            }} className="cursor-pointer space-y-2.5 p-3.5 transition-colors active:bg-muted/60 hover:bg-muted/40 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--fy-600)]">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
-                        #{String(rowNum).padStart(2, "0")}
+            }} className={`cursor-pointer space-y-2 p-3.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--fy-600)] ${isRowSelectableMobile ? "select-none [-webkit-touch-callout:none]" : ""} ${isRowSelected ? "bg-[var(--fy-soft)]/55 ring-1 ring-inset ring-[var(--fy-600)]/45" : isSelectMode && !isRowSelectableMobile ? "opacity-50" : "active:bg-muted/60 hover:bg-muted/40 focus-visible:bg-muted/50"}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    {isSelectMode && isRowSelectableMobile ? (
+                      <span aria-hidden="true" className={`grid size-4.5 flex-none place-items-center rounded-full border transition-colors ${isRowSelected ? "border-[var(--fy-600)] bg-[var(--fy-600)] text-white" : "border-muted-foreground/45 bg-card"}`}>
+                        {isRowSelected ? <Check className="size-3" strokeWidth={2.8}/> : null}
                       </span>
-                      <span className="truncate text-[14.5px] font-semibold text-foreground">
-                        <Highlight text={item.clientName || recipientName} q={q}/>
-                      </span>
-                    </div>
-                    <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
-                      <span className="font-medium text-foreground/90"><Highlight text={recipientName} q={q}/></span>
-                      {" · "}
-                      <span>Partner <Highlight text={item.partner || "—"} q={q}/></span>
-                    </p>
+                    ) : null}
+                    <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+                      #{String(rowNum).padStart(2, "0")}
+                    </span>
+                    <span className="truncate text-[14.5px] font-semibold text-foreground">
+                      <Highlight text={item.clientName || recipientName} q={q}/>
+                    </span>
                   </div>
-                  <span className={`inline-flex flex-none items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${stateCls[item.state] ?? stateCls.paid}`}>
-                    {getDisplayStatus(item)}
+                  <span className={`inline-flex flex-none items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusMeta.cls}`}>
+                    {statusMeta.label}
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground/85">
+                <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span className="min-w-0 truncate text-[12px] font-medium text-foreground/90">
+                      <Highlight text={recipientName} q={q}/>
+                    </span>
+                    <span className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${getIncentiveTypeBadgeClass(item.incentiveType || "Fresh - Own")}`}>
                       <Highlight text={item.incentiveType || "Fresh - Own"} q={q}/>
                     </span>
-                    {item.dailyIntMonth ? <span>{item.dailyIntMonth}</span> : null}
-                    <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground/85">
-                      <Highlight text={primaryCompany} q={q}/>
-                      {extraShares > 0 ? ` +${extraShares}` : ""}
-                    </span>
                   </div>
-                  <span className="tabular-nums">{formatDisplayDate(item.disbursedDate || "")}</span>
+                  <span className="shrink-0 tabular-nums">{formatDisplayDate(item.disbursedDate || "")}</span>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/45 px-3 py-2">
-                  <div className="grid grid-cols-2 gap-3 flex-1 min-w-0">
+                  <div className={hasActions ? "grid min-w-0 flex-1 grid-cols-2 gap-3" : "flex min-w-0 flex-1 items-center justify-between gap-3"}>
                     <div className="min-w-0">
                       <span className="block text-[10px] uppercase tracking-[0.04em] text-muted-foreground">Principal</span>
                       <span className="block truncate text-[13px] font-medium tabular-nums text-foreground">{formatINR(item.disbursedAmount ?? 0)}</span>
                     </div>
-                    <div className="min-w-0">
+                    <div className={hasActions ? "min-w-0" : "min-w-0 text-right"}>
                       <span className="block text-[10px] uppercase tracking-[0.04em] text-[var(--fy-text)]">Net Reward</span>
                       <span className="block truncate text-[13.5px] font-semibold tabular-nums text-[var(--fy-text)]">{formatINR(item.rewardAmount ?? 0)}</span>
                     </div>
@@ -522,9 +820,7 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
                     ? "No incentives match your search"
                     : hasActiveDropdownFilters
                       ? "No incentives match selected filters"
-                      : isAccountsView && statusTab !== "all"
-                        ? `No ${statusTab} incentives`
-                        : "No incentives available"}
+                      : "No incentives available"}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {q
@@ -539,13 +835,16 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
 
         {/* Tablet & Monitor table */}
         <div className="hidden md:flex md:flex-1 md:flex-col">
-        <Table stable className="min-w-[1080px] text-left">
+        <Table stable className={`${showPartnerColumn ? (showAdminExport ? "min-w-[1112px]" : "min-w-[1080px]") : (showAdminExport ? "min-w-[992px]" : "min-w-[960px]")} text-left`}>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="w-16 pl-6 pr-4">#</TableHead>
+              {showAdminExport ? (<TableHead className="w-11 pl-6 pr-2">
+                  <TableSelectionCheckbox disabled={shown.length === 0} checked={allShownSelected} indeterminate={someShownSelected} onClick={toggleAllShown} label={allShownSelected ? "Deselect all incentives across all pages" : `Select all ${shown.length} incentives across all pages`} title={allShownSelected ? "Deselect all pages" : `Select all (${shown.length}) across all pages`}/>
+                </TableHead>) : null}
+              <TableHead className={showAdminExport ? "w-14 pl-2 pr-4" : "w-16 pl-6 pr-4"}>#</TableHead>
               <TableHead>Recipient</TableHead>
               <TableHead>Client Name</TableHead>
-              <TableHead>Partner</TableHead>
+              {showPartnerColumn ? <TableHead>Partner</TableHead> : null}
               <TableHead>Disbursed Date</TableHead>
               <TableHead>Incentive Type</TableHead>
               <TableHead>Company</TableHead>
@@ -563,14 +862,19 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
             const extraShares = Math.max(0, allocs.length - 1);
             const recipientName = item.recipient || "Member";
             const isRowScheduled = isScheduledIncentive(item);
-            return (<TableRow key={item.id} tabIndex={0} role="button" aria-label={`Open details for ${recipientName}, ${item.clientName || "client"}`} onClick={() => onView(item)} onKeyDown={(e) => {
+            const isRowSelected = selectedIdSet.has(item.id);
+            const statusMeta = getDisplayStatusMeta(item);
+            return (<TableRow key={item.id} tabIndex={0} role="button" aria-label={`Open details for ${recipientName}, ${item.clientName || "client"}`} aria-selected={showAdminExport ? isRowSelected : undefined} onClick={() => handleDesktopRowActivate(item)} onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    onView(item);
+                    handleDesktopRowActivate(item);
                 }
-            }} className="cursor-pointer transition-colors hover:bg-muted/55 focus-visible:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--fy-600)]">
-                  <TableCell className="pl-6 pr-4 text-[13px] tabular-nums text-muted-foreground">
-                    {String(rowNum).padStart(2, "0")}
+            }} className={`cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--fy-600)] ${isRowSelected ? "bg-[var(--fy-soft)]/55 hover:bg-[var(--fy-soft)]/70" : "hover:bg-muted/55 focus-visible:bg-muted/60"}`}>
+                  {showAdminExport ? (<TableCell className="w-11 pl-6 pr-2" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      <TableSelectionCheckbox checked={isRowSelected} onClick={() => toggleSelectedId(item.id)} label={`${isRowSelected ? "Deselect" : "Select"} row ${String(rowNum).padStart(2, "0")}, ${item.clientName || recipientName}`}/>
+                    </TableCell>) : null}
+                  <TableCell className={showAdminExport ? "pl-2 pr-4 text-[13px] tabular-nums text-muted-foreground" : "pl-6 pr-4 text-[13px] tabular-nums text-muted-foreground"}>
+                    <span>{String(rowNum).padStart(2, "0")}</span>
                   </TableCell>
                   <TableCell className="font-semibold text-foreground">
                     <Highlight text={recipientName} q={q}/>
@@ -578,9 +882,9 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
                   <TableCell className="text-foreground/90">
                     <Highlight text={item.clientName || "—"} q={q}/>
                   </TableCell>
-                  <TableCell className="text-foreground/90">
+                  {showPartnerColumn ? (<TableCell className="text-foreground/90">
                     <Highlight text={item.partner || "—"} q={q}/>
-                  </TableCell>
+                  </TableCell>) : null}
                   <TableCell className="text-muted-foreground">
                     {formatDisplayDate(item.disbursedDate || "")}
                   </TableCell>
@@ -607,8 +911,8 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
                   <TableCell className="text-right font-medium tabular-nums text-foreground">{formatINR(item.disbursedAmount ?? 0)}</TableCell>
                   <TableCell className="text-right font-semibold tabular-nums text-[var(--fy-text)]">{formatINR(item.rewardAmount ?? 0)}</TableCell>
                   <TableCell className={hasActions ? "text-center" : "pr-6 text-center"}>
-                    <span className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-0.5 text-[11.5px] font-medium ${stateCls[item.state] ?? stateCls.paid}`}>
-                      {getDisplayStatus(item)}
+                    <span className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-0.5 text-[11.5px] font-medium ${statusMeta.cls}`}>
+                      {statusMeta.label}
                     </span>
                   </TableCell>
                   {hasActions ? (<TableCell className="pr-6 text-right">
@@ -630,7 +934,7 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
                 </TableRow>);
         })}
             {shown.length === 0 ? (<TableRow data-empty="true" className="h-[560px] hover:bg-transparent">
-                <TableCell colSpan={hasActions ? 11 : 10} className="h-[560px] py-12 text-center align-middle whitespace-normal">
+                <TableCell colSpan={emptyColSpan} className="h-[560px] py-12 text-center align-middle whitespace-normal">
                   <div className="mx-auto flex max-w-xs flex-col items-center gap-2">
                     <span className="grid size-10 place-items-center rounded-full bg-muted text-muted-foreground">
                       <Search className="size-4"/>
@@ -640,9 +944,7 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
                         ? "No incentives match your search"
                         : hasActiveDropdownFilters
                           ? "No incentives match selected filters"
-                          : isAccountsView && statusTab !== "all"
-                            ? `No ${statusTab} incentives`
-                            : "No incentives available"}
+                          : "No incentives available"}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {q
@@ -664,7 +966,7 @@ function IncentiveView({ q, incentives, viewerRole = "Admin", canCreate = true, 
 
 /* --------------------------------------------------------------- users view */
 
-function UsersView({ q, users, currentUserId, onDialog, onEdit, onDelete, }) {
+function UsersView({ q, users, currentUserId, onDialog, onView, onEdit, onDelete, }) {
     const [page, setPage] = useState(1);
     const [prevQ, setPrevQ] = useState(q);
     if (prevQ !== q) {
@@ -686,8 +988,13 @@ function UsersView({ q, users, currentUserId, onDialog, onEdit, onDelete, }) {
     const startIdx = (safePage - 1) * TABLE_PAGE_SIZE;
     const paged = shown.slice(startIdx, startIdx + TABLE_PAGE_SIZE);
 
+    const mobileAddUserAction = (<Magnetic size="sm" className="fy-primary !px-3.5 !text-[12.5px]" onClick={() => onDialog("user")}>
+        <UserPlus className="h-4 w-4"/>
+        Add User
+      </Magnetic>);
+
     return (<>
-      <ViewHead title="Users" sub="Workspace members and added teammates." id="fy-h-users">
+      <ViewHead title="Users" sub="Workspace members and added teammates." id="fy-h-users" mobileAction={mobileAddUserAction} hideChildrenOnMobile>
         <Magnetic className="fy-primary w-full sm:w-auto" onClick={() => onDialog("user")}>
           <UserPlus className="h-5 w-5"/>
           Add User
@@ -700,7 +1007,12 @@ function UsersView({ q, users, currentUserId, onDialog, onEdit, onDelete, }) {
           {paged.map((m, idx) => {
             const rowNum = startIdx + idx + 1;
             const isSelf = Boolean(currentUserId && m.id === currentUserId);
-            return (<div key={m.id} className="flex items-start justify-between gap-3 p-3.5">
+            return (<div key={m.id} role="button" tabIndex={0} aria-label={`View details for ${formatLeadingCaps(m.name)}`} onClick={() => onView?.(m)} onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onView?.(m);
+                }
+            }} className="flex cursor-pointer items-start justify-between gap-3 p-3.5 transition-colors hover:bg-muted/40 active:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--fy-600)] focus-visible:bg-muted/50">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
@@ -726,10 +1038,16 @@ function UsersView({ q, users, currentUserId, onDialog, onEdit, onDelete, }) {
                   </p>
                 </div>
                 <div className="flex flex-none items-center gap-1">
-                  <button type="button" onClick={() => onEdit(m)} aria-label={`Edit ${m.name}`} className="fy-focus grid size-9 place-items-center rounded-lg border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                  <button type="button" onClick={(e) => {
+                e.stopPropagation();
+                onEdit(m);
+            }} onKeyDown={(e) => e.stopPropagation()} aria-label={`Edit ${m.name}`} className="fy-focus grid size-9 place-items-center rounded-lg border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
                     <Pencil className="size-3.5" strokeWidth={1.9}/>
                   </button>
-                  <button type="button" disabled={isSelf} onClick={() => onDelete(m)} aria-label={isSelf ? `Cannot delete active user ${m.name}` : `Delete ${m.name}`} className="fy-focus grid size-9 place-items-center rounded-lg border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)] disabled:pointer-events-none disabled:opacity-35">
+                  <button type="button" disabled={isSelf} onClick={(e) => {
+                e.stopPropagation();
+                onDelete(m);
+            }} onKeyDown={(e) => e.stopPropagation()} aria-label={isSelf ? `Cannot delete active user ${m.name}` : `Delete ${m.name}`} className="fy-focus grid size-9 place-items-center rounded-lg border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)] disabled:pointer-events-none disabled:opacity-35">
                     <Trash2 className="size-3.5" strokeWidth={1.9}/>
                   </button>
                 </div>
@@ -767,7 +1085,12 @@ function UsersView({ q, users, currentUserId, onDialog, onEdit, onDelete, }) {
             {paged.map((m, idx) => {
             const rowNum = startIdx + idx + 1;
             const isSelf = Boolean(currentUserId && m.id === currentUserId);
-            return (<TableRow key={m.id}>
+            return (<TableRow key={m.id} tabIndex={0} role="button" aria-label={`View details for ${formatLeadingCaps(m.name)}`} onClick={() => onView?.(m)} onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onView?.(m);
+                }
+            }} className="cursor-pointer transition-colors hover:bg-muted/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--fy-600)] focus-visible:bg-muted/60">
                 <TableCell className="pl-6 pr-4 text-[13px] tabular-nums text-muted-foreground">
                   {String(rowNum).padStart(2, "0")}
                 </TableCell>
@@ -792,10 +1115,16 @@ function UsersView({ q, users, currentUserId, onDialog, onEdit, onDelete, }) {
                 </TableCell>
                 <TableCell className="pr-6 text-right">
                   <div className="inline-flex items-center justify-end gap-1">
-                    <button type="button" onClick={() => onEdit(m)} aria-label={`Edit ${m.name}`} title="Edit user" className="fy-focus grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                    <button type="button" onClick={(e) => {
+                e.stopPropagation();
+                onEdit(m);
+            }} onKeyDown={(e) => e.stopPropagation()} aria-label={`Edit ${m.name}`} title="Edit user" className="fy-focus grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
                       <Pencil className="size-3.5" strokeWidth={1.9}/>
                     </button>
-                    <button type="button" disabled={isSelf} onClick={() => onDelete(m)} aria-label={isSelf ? `Cannot delete active user ${m.name}` : `Delete ${m.name}`} title={isSelf ? "Active signed-in user" : "Delete user"} className="fy-focus grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)] disabled:pointer-events-none disabled:opacity-35">
+                    <button type="button" disabled={isSelf} onClick={(e) => {
+                e.stopPropagation();
+                onDelete(m);
+            }} onKeyDown={(e) => e.stopPropagation()} aria-label={isSelf ? `Cannot delete active user ${m.name}` : `Delete ${m.name}`} title={isSelf ? "Active signed-in user" : "Delete user"} className="fy-focus grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)] disabled:pointer-events-none disabled:opacity-35">
                       <Trash2 className="size-3.5" strokeWidth={1.9}/>
                     </button>
                   </div>
@@ -829,7 +1158,10 @@ function UsersView({ q, users, currentUserId, onDialog, onEdit, onDelete, }) {
 
 function AdminSettingsView({ workspaceName, settings, onUpdateSettings }) {
     const id = useId();
-    const mode = settings?.verifierDispatchMode ?? VERIFIER_DISPATCH_MODES.IMMEDIATELY;
+    const rawMode = settings?.verifierDispatchMode ?? VERIFIER_DISPATCH_MODES.IMMEDIATELY;
+    const mode = VERIFIER_DISPATCH_OPTIONS.some((opt) => opt.value === rawMode)
+        ? rawMode
+        : VERIFIER_DISPATCH_MODES.IMMEDIATELY;
     const dispatchDay = settings?.verifierDispatchDate
         ? Number(settings.verifierDispatchDate.slice(-2))
         : settings?.verifierDispatchDay ?? 1;
@@ -841,9 +1173,6 @@ function AdminSettingsView({ workspaceName, settings, onUpdateSettings }) {
         },
         [VERIFIER_DISPATCH_MODES.AFTER_20_DAYS]: {
             dot: "bg-[var(--fy-amber)]",
-        },
-        [VERIFIER_DISPATCH_MODES.NEXT_MONTH_FIRST]: {
-            dot: "bg-[#0284c7] dark:bg-[#7dd3fc]",
         },
         [VERIFIER_DISPATCH_MODES.MONTHWISE]: {
             dot: "bg-[#0f766e] dark:bg-[#5eead4]",
@@ -865,7 +1194,7 @@ function AdminSettingsView({ workspaceName, settings, onUpdateSettings }) {
                   Verifier Request Dispatch
                 </h2>
                 <p className="mt-0.5 text-[13px] text-muted-foreground">
-                  Choose when incentives created via <span className="font-medium text-foreground">Save &amp; Send Request</span> are sent to the Verifier.
+                  Choose when incentives created via <span className="font-medium text-foreground">Save</span> are sent to the Verifier.
                 </p>
               </div>
             </div>
@@ -928,49 +1257,6 @@ function AdminSettingsView({ workspaceName, settings, onUpdateSettings }) {
 }
 
 /* ------------------------------------------------------------------ dialog */
-
-const PortalContext = createContext(null);
-
-function FySelect({ id, ariaLabel, value, onValueChange, options, placeholder = "Select...", emptyText = "No options available.", leading, variant = "default", className = "", popupClassName = "", }) {
-    const portalRef = useContext(PortalContext);
-    const selectedOption = useMemo(() => options.find((o) => o.value === value), [options, value]);
-    const triggerBase = variant === "modern"
-        ? "h-11 w-full rounded-xl border border-input bg-card px-3.5 text-[13.5px] font-medium text-foreground shadow-[0_1px_2px_0_rgb(13_24_17/0.03)] transition-all hover:border-foreground/20 focus-visible:border-[var(--fy-600)] focus-visible:bg-card focus-visible:ring-[3px] focus-visible:ring-[color-mix(in_srgb,var(--fy-600)_14%,transparent)] data-[size=default]:h-11 dark:bg-card dark:hover:border-foreground/20 dark:hover:bg-card dark:focus-visible:bg-card"
-        : variant === "compact"
-            ? "h-9 w-full rounded-xl border border-border/80 bg-card px-2.5 text-[13px] font-medium text-foreground shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] transition-[border-color,box-shadow,background-color] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-visible:border-[var(--fy-600)] focus-visible:ring-[3px] focus-visible:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)] data-[size=default]:h-9 dark:bg-card dark:hover:bg-card"
-            : "h-10 w-full rounded-lg border border-input bg-card px-3 text-[13.5px] font-medium text-foreground shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] transition-[border-color,box-shadow,background-color] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-visible:border-[var(--fy-600)] focus-visible:ring-[3px] focus-visible:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)] data-[size=default]:h-10 dark:bg-card dark:hover:bg-card";
-
-    return (<Select value={value || null} onValueChange={(next) => onValueChange(next ?? "")}>
-      <SelectTrigger id={id} aria-label={ariaLabel} className={`${triggerBase} ${className}`}>
-        <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
-          <span className="flex min-w-0 flex-1 items-center gap-2.5">
-            {selectedOption?.dot ? <span aria-hidden="true" className={`size-2.5 flex-none rounded-full ${selectedOption.dot}`}/> : leading}
-            <SelectValue placeholder={placeholder} className="truncate">
-              {(val) => val ? (<span className="truncate text-foreground">{selectedOption?.label ?? val}</span>) : (<span className="truncate font-normal text-muted-foreground/75">{placeholder}</span>)}
-            </SelectValue>
-          </span>
-          {selectedOption?.meta ? (<span className="flex-none rounded-md bg-[var(--fy-soft)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--fy-text)]">
-              {selectedOption.meta}
-            </span>) : null}
-        </span>
-      </SelectTrigger>
-      <SelectContent container={portalRef} align="start" sideOffset={6} className={popupClassName}>
-        {options.length > 0 ? (options.map((o) => (<SelectItem key={o.value} value={o.value} label={o.label} disabled={Boolean(o.disabled)} className={o.disabled ? "pr-2.5 data-disabled:opacity-100 data-disabled:data-[highlighted]:bg-muted/50 data-disabled:data-[highlighted]:text-muted-foreground" : undefined}>
-            <span className={o.disabled ? "flex items-center gap-2.5 opacity-55" : "flex items-center gap-2.5"}>
-              {o.dot ? <span aria-hidden="true" className={`size-2.5 flex-none rounded-full ${o.dot}`}/> : null}
-              <span>{o.label}</span>
-            </span>
-            {o.disabledReason ? (<span className="rounded-md border border-border/80 bg-muted/90 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                {o.disabledReason}
-              </span>) : o.meta ? (<span className="rounded-full bg-[var(--fy-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--fy-text)]">
-                {o.meta}
-              </span>) : null}
-          </SelectItem>))) : (<p className="px-3 py-2.5 text-center text-[12px] leading-snug text-muted-foreground">
-            {emptyText}
-          </p>)}
-      </SelectContent>
-    </Select>);
-}
 
 function FyDatePicker({ id, value, onChange, min, placeholder = "Pick a date", open: controlledOpen, onOpenChange, }) {
     const portalRef = useContext(PortalContext);
@@ -1133,6 +1419,7 @@ function IndianCurrencyInput({ value, onValueChange, ...props }) {
 
 const LEGACY_RECIPIENT_PREFIX = "__legacy_recipient__:";
 const LEGACY_PARTNER_PREFIX = "__legacy_partner__:";
+const OTHER_COMPANY_OPTION = "__other__";
 
 function findMatchedUserOptionValue(options, explicitId, fallbackName) {
     if (explicitId && options.some((opt) => (typeof opt === "string" ? opt === explicitId : opt.id === explicitId)))
@@ -1144,6 +1431,422 @@ function findMatchedUserOptionValue(options, explicitId, fallbackName) {
         (typeof opt === "string" ? opt : opt.name ?? "").trim().toLowerCase() === cleanName
     );
     return match ? (typeof match === "string" ? match : match.id) : "";
+}
+
+const ALLOCATION_INPUT_CLASS = "w-full min-w-0 bg-transparent text-[13.5px] font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground/70";
+
+function useModalFocusTrap(boxRef, onClose) {
+    useEffect(() => {
+        const prev = document.activeElement;
+        boxRef.current?.querySelector("input,select,button:not([tabindex='-1'])")?.focus();
+        const key = (e) => {
+            if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[data-slot=select-content],[data-slot=popover-content]"))
+                onClose();
+            if (e.key === "Tab" && boxRef.current) {
+                const els = [...boxRef.current.querySelectorAll("input:not([disabled]),select:not([disabled]),button:not([disabled]):not([tabindex='-1'])")];
+                const first = els[0];
+                const last = els[els.length - 1];
+                if (e.shiftKey && document.activeElement === first) {
+                    e.preventDefault();
+                    last?.focus();
+                }
+                else if (!e.shiftKey && document.activeElement === last) {
+                    e.preventDefault();
+                    first?.focus();
+                }
+            }
+        };
+        document.addEventListener("keydown", key);
+        return () => {
+            document.removeEventListener("keydown", key);
+            prev?.focus?.();
+        };
+    }, [boxRef, onClose]);
+}
+
+function mapRecordAllocationsToForm(initialRecord) {
+    if (Array.isArray(initialRecord?.allocations) && initialRecord.allocations.length > 0) {
+        return initialRecord.allocations.map((allocation, index) => {
+            const savedCompany = String(allocation.company ?? "").trim();
+            const isLockedInitialArdent = initialRecord?.incentiveType === "Ardent" && savedCompany === "ARDENT";
+            return {
+                id: allocation.id ?? `alloc-${index + 1}`,
+                company: savedCompany,
+                isOtherCompany: Boolean(savedCompany && !COMPANIES.includes(savedCompany) && !isLockedInitialArdent),
+                principal: formatIndianNumberInput(String(allocation.principal ?? "")),
+                dailyInterest: allocation.dailyInterest == null ? "" : formatIndianNumberInput(String(allocation.dailyInterest)),
+                noOfDays: allocation.noOfDays == null ? "" : String(allocation.noOfDays),
+            };
+        });
+    }
+    return [{ id: "alloc-1", company: "", isOtherCompany: false, principal: "", dailyInterest: "", noOfDays: "" }];
+}
+
+function evaluateAllocationRows(allocations, incentiveType, baseRatePct) {
+    const isDailyInt = incentiveType === DAILY_INT_TYPE;
+    const parsedAllocations = allocations.map((a) => {
+        const cleanCompany = String(a.company ?? "").trim().replace(/\s+/g, " ");
+        const val = parseIndianNumber(a.principal);
+        const principal = Number.isFinite(val) && val > 0 ? val : 0;
+        const dailyVal = parseIndianNumber(a.dailyInterest);
+        const dailyIntNum = Number.isFinite(dailyVal) && dailyVal > 0 ? dailyVal : 0;
+        const daysVal = Number.parseInt(a.noOfDays, 10);
+        const daysNum = Number.isFinite(daysVal) && daysVal > 0 ? daysVal : 0;
+        const tierRate = isDailyInt ? getDailyIntTierRate(dailyIntNum) : baseRatePct;
+        const interestTotal = dailyIntNum * daysNum;
+        const reward = isDailyInt
+            ? computeDailyIntShareReward(dailyIntNum, daysNum)
+            : principal * (baseRatePct / 100);
+        return { ...a, cleanCompany, principalNum: principal, dailyIntNum, daysNum, tierRate, interestTotal, reward };
+    });
+
+    const totalDisbursed = parsedAllocations.reduce((sum, a) => sum + a.principalNum, 0);
+    const netReward = Math.round(parsedAllocations.reduce((sum, a) => sum + a.reward, 0) * 100) / 100;
+    const totalInterest = parsedAllocations.reduce((sum, a) => sum + (a.dailyIntNum >= 300 && a.daysNum > 0 ? a.interestTotal : 0), 0);
+    const activeDailyRates = parsedAllocations
+        .filter((a) => a.dailyIntNum >= 300)
+        .map((a) => a.tierRate);
+    const footerRateLabel = isDailyInt
+        ? activeDailyRates.length === 0
+            ? "2.5% - 7.5% Int"
+            : Math.min(...activeDailyRates) === Math.max(...activeDailyRates)
+                ? `${activeDailyRates[0].toFixed(1)}% Int`
+                : `${Math.min(...activeDailyRates).toFixed(1)}% - ${Math.max(...activeDailyRates).toFixed(1)}% Int`
+        : `${formatRatePctValue(baseRatePct)}%`;
+    const effectiveRatePct = isDailyInt
+        ? totalInterest > 0
+            ? Math.round((netReward / totalInterest) * 10000) / 100
+            : 2.5
+        : baseRatePct;
+
+    return { parsedAllocations, totalDisbursed, netReward, totalInterest, footerRateLabel, effectiveRatePct };
+}
+
+function validateAllocationRows(parsedAllocations, { isDailyInt, id }) {
+    const invalidAlloc = parsedAllocations.find((a) => !a.cleanCompany || a.principalNum <= 0);
+    if (invalidAlloc) {
+        return {
+            error: "Select or enter a company name and enter a principal amount greater than ₹0 for every allocation.",
+            focusTargetId: !invalidAlloc.cleanCompany && invalidAlloc.isOtherCompany ? `${id}-co-other-${invalidAlloc.id}` : null,
+            allocations: null,
+        };
+    }
+    const chosenCompanies = parsedAllocations.map((a) => a.cleanCompany.toLowerCase()).filter(Boolean);
+    if (new Set(chosenCompanies).size !== chosenCompanies.length) {
+        return { error: "Each share must use a different company.", focusTargetId: null, allocations: null };
+    }
+    if (isDailyInt) {
+        const invalidDailyInt = parsedAllocations.find((a) => a.dailyIntNum < 300 || a.daysNum < 1);
+        if (invalidDailyInt) {
+            return {
+                error: "Enter Daily Interest (min ₹300) and No. of Days (1 or more) for every allocation.",
+                focusTargetId: null,
+                allocations: null,
+            };
+        }
+    }
+    return {
+        error: null,
+        focusTargetId: null,
+        allocations: parsedAllocations.map((a) => ({
+            id: a.id,
+            company: a.cleanCompany.slice(0, 60),
+            principal: a.principalNum,
+            ...(isDailyInt ? { dailyInterest: a.dailyIntNum, noOfDays: a.daysNum } : {}),
+        })),
+    };
+}
+
+function CompanyAllocationsSection({ id, allocationsCount, parsedAllocations, isDailyInt, isLockedArdentAlloc, showReward = true, sectionNumber = "02", onAdd, onRemove, onUpdate, onCompanySelectChange }) {
+    return (<section aria-labelledby={`${id}-s2`}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:gap-2.5">
+        <div className="flex min-w-0 items-center gap-1.5 sm:flex-1 sm:gap-2.5">
+          {sectionNumber ? (<span className="inline-flex h-5 shrink-0 items-center rounded-md bg-[var(--fy-soft)] px-1.5 text-[11px] font-semibold tabular-nums text-[var(--fy-text)]">
+              {sectionNumber}
+            </span>) : (<span className="grid size-6 shrink-0 place-items-center rounded-md bg-[var(--fy-soft)] text-[var(--fy-text)]">
+              <Building2 className="size-3.5" strokeWidth={1.9}/>
+            </span>)}
+          <h3 id={`${id}-s2`} className="whitespace-nowrap text-[12.5px] font-semibold tracking-[-0.01em] text-foreground sm:text-[13px]">
+            Company Allocations
+          </h3>
+          <span className="shrink-0 whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground sm:px-2">
+            {allocationsCount} {allocationsCount === 1 ? "share" : "shares"}
+          </span>
+          <div aria-hidden="true" className="hidden h-px flex-1 bg-border/80 sm:block"/>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={onAdd} className="h-7.5 shrink-0 gap-1 rounded-lg border-border bg-card px-2 text-[11.5px] font-medium whitespace-nowrap shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] hover:bg-muted/70 sm:h-8 sm:gap-1.5 sm:px-2.5 sm:text-xs">
+          <Plus className="size-3.5"/>
+          Add share
+        </Button>
+      </div>
+
+      <div className="grid gap-2.5">
+        <AnimatePresence initial={false}>
+          {parsedAllocations.map((alloc, idx) => (<motion.div key={alloc.id} layout="position" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8, transition: { duration: 0.16 } }} transition={{ duration: 0.25, ease: E_OUT }} className="rounded-xl border border-border bg-muted/30 p-3.5 transition-colors hover:border-[color-mix(in_srgb,var(--fy-600)_25%,var(--border))]">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] font-semibold tabular-nums text-muted-foreground">
+                    Share {String(idx + 1).padStart(2, "0")}
+                  </span>
+                  {alloc.company ? (<span className="rounded-md bg-card px-2 py-0.5 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border)]">
+                      {alloc.company}
+                    </span>) : null}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {showReward && isDailyInt && alloc.dailyIntNum >= 300 ? (<span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted-foreground">
+                      {alloc.tierRate.toFixed(1)}% tier
+                    </span>) : isDailyInt && alloc.dailyIntNum > 0 && alloc.dailyIntNum < 300 ? (<span className="rounded-md bg-[var(--fy-amber-bg)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--fy-amber)]">
+                      Min ₹300
+                    </span>) : null}
+                  {showReward ? (<span className={`rounded-md px-2 py-0.5 text-[11.5px] font-semibold tabular-nums ${alloc.reward > 0
+                  ? "bg-[var(--fy-soft)] text-[var(--fy-text)]"
+                  : "bg-muted text-muted-foreground"}`}>
+                      +{formatINR(Math.round(alloc.reward * 100) / 100)}
+                    </span>) : null}
+                  <button type="button" disabled={allocationsCount <= 1 || isLockedArdentAlloc(alloc)} onClick={() => onRemove(alloc.id)} aria-label={`Remove allocation ${idx + 1}`} className="fy-focus inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-card hover:text-[var(--fy-rose)] disabled:cursor-not-allowed disabled:opacity-30">
+                    <Trash2 className="size-3.5" strokeWidth={1.85}/>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid items-start gap-3 sm:grid-cols-[1.2fr_1fr]">
+                <div className="grid gap-1.5">
+                  <Label htmlFor={`${id}-co-${alloc.id}`} className="gap-1 text-[12px] font-medium text-muted-foreground">
+                    Company Name <span className="text-[var(--fy-rose)]">*</span>
+                  </Label>
+                  <FySelect id={`${id}-co-${alloc.id}`} value={alloc.isOtherCompany ? OTHER_COMPANY_OPTION : alloc.company} disabled={isLockedArdentAlloc(alloc)} title={isLockedArdentAlloc(alloc) ? "Company is locked to ARDENT for Ardent incentives" : undefined} placeholder="Select Company..." onValueChange={(selected) => onCompanySelectChange(alloc.id, selected)} leading={<Building2 className="size-4 flex-none text-muted-foreground/70" strokeWidth={1.75}/>} options={[
+                      ...(isLockedArdentAlloc(alloc) ? [{ value: "ARDENT", label: "ARDENT" }] : []),
+                      ...COMPANIES.map((c) => {
+                          const isUsedElsewhere = parsedAllocations.some((other) => other.id !== alloc.id && other.cleanCompany.toUpperCase() === c);
+                          return {
+                              value: c,
+                              label: c,
+                              disabled: isUsedElsewhere,
+                              disabledReason: isUsedElsewhere ? "Already selected" : undefined,
+                          };
+                      }),
+                      { value: OTHER_COMPANY_OPTION, label: "Others" },
+                  ]}/>
+                  {alloc.isOtherCompany && !isLockedArdentAlloc(alloc) ? (<div className="relative flex h-10 items-center rounded-lg border border-input bg-card px-3 shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] transition-[border-color,box-shadow] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-within:border-[var(--fy-600)] focus-within:ring-[3px] focus-within:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)]">
+                      <Building2 className="mr-2 size-4 flex-none text-muted-foreground/70" strokeWidth={1.75}/>
+                      <input id={`${id}-co-other-${alloc.id}`} type="text" value={alloc.company} maxLength={60} aria-label={`Custom company name for Share ${idx + 1}`} placeholder="Enter company name..." onChange={(e) => onUpdate(alloc.id, { company: e.target.value })} className={ALLOCATION_INPUT_CLASS}/>
+                    </div>) : null}
+                </div>
+
+                <div className="grid gap-1.5">
+                  <Label htmlFor={`${id}-amt-${alloc.id}`} className="gap-1 text-[12px] font-medium text-muted-foreground">
+                    Principal Amount <span className="text-[var(--fy-rose)]">*</span>
+                  </Label>
+                  <div className="relative flex h-10 items-stretch overflow-hidden rounded-lg border border-input bg-card shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] transition-[border-color,box-shadow] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-within:border-[var(--fy-600)] focus-within:ring-[3px] focus-within:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)]">
+                    <span aria-hidden="true" className="flex select-none items-center border-r border-border bg-muted/45 px-3 text-[13px] font-semibold text-muted-foreground">
+                      ₹
+                    </span>
+                    <IndianCurrencyInput id={`${id}-amt-${alloc.id}`} placeholder="0" value={alloc.principal} onValueChange={(nextPrincipal) => onUpdate(alloc.id, { principal: nextPrincipal })} className="h-full border-0 bg-transparent px-3 text-[13.5px] font-semibold tabular-nums shadow-none focus-visible:ring-0 dark:bg-transparent"/>
+                  </div>
+                </div>
+              </div>
+
+              <AnimatePresence initial={false}>
+                {isDailyInt ? (<motion.div key={`${alloc.id}-daily`} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.22, ease: E_OUT }} className="overflow-hidden">
+                    <div className="mt-3 rounded-lg border border-[color-mix(in_srgb,var(--fy-600)_28%,var(--border))] bg-[color-mix(in_srgb,var(--fy-soft)_42%,transparent)] p-3">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid gap-1.5">
+                          <Label htmlFor={`${id}-daily-int-${alloc.id}`} className="gap-1 text-[12px] font-medium text-foreground/85">
+                            Daily Interest (₹) <span className="text-[var(--fy-rose)]">*</span>
+                          </Label>
+                          <div className="relative flex h-10 items-stretch overflow-hidden rounded-lg border border-input bg-card shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] transition-[border-color,box-shadow] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-within:border-[var(--fy-600)] focus-within:ring-[3px] focus-within:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)]">
+                            <span aria-hidden="true" className="flex select-none items-center border-r border-border bg-muted/45 px-3 text-[13px] font-semibold text-muted-foreground">
+                              ₹
+                            </span>
+                            <IndianCurrencyInput id={`${id}-daily-int-${alloc.id}`} placeholder="Min ₹300" value={alloc.dailyInterest} onValueChange={(nextDaily) => onUpdate(alloc.id, { dailyInterest: nextDaily })} className="h-full border-0 bg-transparent px-3 text-[13.5px] font-semibold tabular-nums shadow-none focus-visible:ring-0 dark:bg-transparent"/>
+                          </div>
+                        </div>
+
+                        <div className="grid gap-1.5">
+                          <Label htmlFor={`${id}-days-${alloc.id}`} className="gap-1 text-[12px] font-medium text-foreground/85">
+                            No. of Days <span className="text-[var(--fy-rose)]">*</span>
+                          </Label>
+                          <Input id={`${id}-days-${alloc.id}`} type="number" min="1" step="1" placeholder="e.g. 15, 30" value={alloc.noOfDays} onChange={(e) => onUpdate(alloc.id, { noOfDays: e.target.value })} className="h-10 rounded-lg border border-input bg-card px-3 text-[13.5px] font-medium tabular-nums shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-visible:border-[var(--fy-600)] focus-visible:ring-[3px] focus-visible:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)] dark:bg-card"/>
+                        </div>
+                      </div>
+                      <p className="mt-2 text-[11px] text-muted-foreground">
+                        Price range (min ₹300): ₹300–₹399 → 2.5% · ₹400–₹499 → 5% · ₹500+ → 7.5%
+                      </p>
+                    </div>
+                  </motion.div>) : null}
+              </AnimatePresence>
+            </motion.div>))}
+        </AnimatePresence>
+      </div>
+    </section>);
+}
+
+function VerifierEditDialog({ record, onClose, onSave }) {
+    const incentiveType = record?.incentiveType || INCENTIVE_TYPES[0].label;
+    const isDailyInt = incentiveType === DAILY_INT_TYPE;
+    const isArdent = incentiveType === "Ardent";
+    const baseRatePct = record?.ratePct ?? (INCENTIVE_TYPES.find((t) => t.label === incentiveType)?.rate ?? 0.05);
+
+    const [allocations, setAllocations] = useState(() => mapRecordAllocationsToForm(record));
+    const [error, setError] = useState(null);
+    const [saving, setSaving] = useState(false);
+    const boxRef = useRef(null);
+    const nextAllocId = useRef(allocations.length + 1);
+    const id = useId();
+
+    useModalFocusTrap(boxRef, onClose);
+
+    const { parsedAllocations, totalDisbursed, netReward } = evaluateAllocationRows(allocations, incentiveType, baseRatePct);
+    const isLockedArdentAlloc = (alloc) => isArdent && alloc?.company === "ARDENT";
+
+    const addAllocation = () => {
+        const num = nextAllocId.current++;
+        setAllocations((prev) => [
+            ...prev,
+            { id: `alloc-${Date.now()}-${num}`, company: "", isOtherCompany: false, principal: "", dailyInterest: "", noOfDays: "" },
+        ]);
+        setError(null);
+    };
+
+    const removeAllocation = (allocId) => {
+        if (allocations.length <= 1 || allocations.some((a) => a.id === allocId && isLockedArdentAlloc(a)))
+            return;
+        setAllocations((prev) => prev.filter((a) => a.id !== allocId));
+        setError(null);
+    };
+
+    const updateAllocation = (allocId, patch) => {
+        const hasCompanyPatch = Object.prototype.hasOwnProperty.call(patch, "company");
+        if (hasCompanyPatch && allocations.some((a) => a.id === allocId && isLockedArdentAlloc(a)))
+            return;
+        setAllocations((prev) => {
+            if (hasCompanyPatch && prev.some((a) => a.id === allocId && isLockedArdentAlloc(a)))
+                return prev;
+            if (patch.isOtherCompany === false && patch.company && prev.some((a) => a.id !== allocId && a.company === patch.company))
+                return prev;
+            return prev.map((a) => (a.id === allocId ? { ...a, ...patch } : a));
+        });
+        setError(null);
+    };
+
+    const handleCompanySelectChange = (allocId, selectedValue) => {
+        if (selectedValue === OTHER_COMPANY_OPTION) {
+            updateAllocation(allocId, { isOtherCompany: true, company: "" });
+            window.requestAnimationFrame(() => {
+                document.getElementById(`${id}-co-other-${allocId}`)?.focus();
+            });
+            return;
+        }
+        updateAllocation(allocId, { isOtherCompany: false, company: selectedValue });
+    };
+
+    const submitSave = async () => {
+        if (saving)
+            return;
+        const result = validateAllocationRows(parsedAllocations, { isDailyInt, id });
+        if (result.error) {
+            setError(result.error);
+            if (result.focusTargetId) {
+                document.getElementById(result.focusTargetId)?.focus();
+            }
+            return;
+        }
+        setSaving(true);
+        try {
+            await onSave(record, { allocations: result.allocations });
+        }
+        catch (err) {
+            setError(err?.message || "Unable to save company allocations.");
+        }
+        finally {
+            setSaving(false);
+        }
+    };
+
+    const formattedDate = (() => {
+        if (!record?.disbursedDate)
+            return "—";
+        const d = parseIso(record.disbursedDate);
+        return Number.isNaN(d.getTime()) ? record.disbursedDate : formatNumericDate(d);
+    })();
+
+    return (<motion.div className="fixed inset-0 z-[60] grid place-items-center p-3 sm:p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <button type="button" tabIndex={-1} aria-label="Close dialog" className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[5px]" onClick={onClose}/>
+      <motion.form ref={boxRef} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} noValidate onSubmit={(e) => {
+            e.preventDefault();
+            submitSave();
+        }} initial={{ opacity: 0, y: 14, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.16 } }} transition={{ duration: 0.28, ease: E_OUT }} className="relative flex max-h-[92dvh] w-full max-w-[700px] xl:max-w-[740px] flex-col overflow-hidden rounded-[22px] border border-border/90 bg-card text-foreground shadow-[0_28px_80px_-20px_rgb(10_18_13/0.42)]">
+        <div className="relative border-b border-border px-4 py-4 sm:px-6">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-[radial-gradient(85%_85%_at_18%_0%,color-mix(in_srgb,var(--fy-400)_16%,transparent),transparent_72%)]"/>
+          <div className="relative flex items-center justify-between gap-3 sm:items-start sm:gap-4">
+            <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
+              <span className="grid size-10.5 flex-none place-items-center rounded-xl border border-[color-mix(in_srgb,var(--fy-600)_24%,transparent)] bg-[var(--fy-soft)] text-[var(--fy-text)]">
+                <Pencil className="size-5" strokeWidth={1.85}/>
+              </span>
+              <div className="min-w-0">
+                <h2 id={`${id}-title`} className="truncate text-[17px] font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[18px] sm:leading-snug">
+                  Edit Company Allocations
+                </h2>
+                <p className="mt-0.5 truncate text-[12px] text-muted-foreground sm:text-[12.5px]">
+                  {record?.clientName || "Client"} · {record?.recipient || "Recipient"} · Partner {record?.partner || "—"}
+                </p>
+              </div>
+            </div>
+            <button type="button" onClick={onClose} aria-label="Close" className="fy-focus inline-flex size-8 flex-none items-center justify-center rounded-full bg-muted/65 text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)]">
+              <X className="size-4" strokeWidth={1.95}/>
+            </button>
+          </div>
+        </div>
+
+        <div className="fy-scroll flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="min-w-0 rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 sm:px-3.5">
+              <span className="block text-[10.5px] font-medium uppercase tracking-[0.04em] text-muted-foreground sm:text-[11px]">Total Principal</span>
+              <span className="mt-0.5 block truncate text-[15px] font-semibold tabular-nums tracking-[-0.02em] text-foreground sm:text-[16px]">
+                {formatINR(totalDisbursed)}
+              </span>
+            </div>
+            <div className="min-w-0 rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 sm:px-3.5">
+              <span className="block text-[10.5px] font-medium uppercase tracking-[0.04em] text-muted-foreground sm:text-[11px]">Disbursed Date</span>
+              <span className="mt-0.5 block truncate text-[14px] font-semibold tabular-nums text-foreground sm:text-[15px]">
+                {formattedDate}
+              </span>
+            </div>
+            <div className="min-w-0 rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 sm:px-3.5">
+              <span className="block text-[10.5px] font-medium uppercase tracking-[0.04em] text-muted-foreground sm:text-[11px]">Incentive Type</span>
+              <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[13.5px] font-semibold text-foreground sm:text-[14.5px]">
+                <span className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${getIncentiveTypeBadgeClass(incentiveType)}`}>
+                  {incentiveType}
+                </span>
+                {isDailyInt && record?.dailyIntMonth ? (<span className="text-[11.5px] font-medium text-muted-foreground">{record.dailyIntMonth}</span>) : null}
+              </span>
+            </div>
+            <div className="min-w-0 rounded-xl border border-[color-mix(in_srgb,var(--fy-600)_26%,transparent)] bg-[color-mix(in_srgb,var(--fy-soft)_72%,var(--card))] px-3 py-2.5 sm:px-3.5">
+              <span className="block text-[10.5px] font-medium uppercase tracking-[0.04em] text-[var(--fy-text)] sm:text-[11px]">Net Reward</span>
+              <span className="mt-0.5 block truncate text-[15px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--fy-text)] sm:text-[16px]">
+                {formatINR(netReward)}
+              </span>
+            </div>
+          </div>
+
+          <CompanyAllocationsSection id={id} allocationsCount={allocations.length} parsedAllocations={parsedAllocations} isDailyInt={isDailyInt} isLockedArdentAlloc={isLockedArdentAlloc} showReward={false} sectionNumber={null} onAdd={addAllocation} onRemove={removeAllocation} onUpdate={updateAllocation} onCompanySelectChange={handleCompanySelectChange}/>
+
+          {error ? (<p role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--fy-rose)_28%,transparent)] bg-[var(--fy-rose-bg)] px-3 py-2 text-[12.5px] font-medium text-[var(--fy-rose)]">
+              {error}
+            </p>) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-muted/30 px-4 py-3.5 sm:px-6">
+          <Button type="button" variant="outline" size="lg" disabled={saving} onClick={onClose} className="h-10 flex-1 rounded-lg border-border bg-card px-4 text-[13.5px] font-medium text-foreground hover:bg-muted sm:h-9 sm:flex-none">
+            Cancel
+          </Button>
+          <button type="submit" disabled={saving} className="fy-primary fy-focus inline-flex h-10 flex-[1.3] items-center justify-center gap-1.5 rounded-lg px-4 text-[13.5px] font-medium shadow-[0_1px_2px_0_rgb(13_24_17/0.2)] transition-[filter,transform] active:translate-y-px disabled:opacity-60 sm:h-9 sm:flex-none">
+            {saving ? <Loader2 className="size-3.5 animate-spin"/> : <Check className="size-3.5" strokeWidth={2.2}/>}
+            Save Changes
+          </button>
+        </div>
+      </motion.form>
+    </motion.div>);
 }
 
 function IncentiveRecordDialog({ today, people, recipients = [], partners = [], initialRecord = null, dispatchMode = VERIFIER_DISPATCH_MODES.IMMEDIATELY, dispatchDay = 1, onClose, onSave, }) {
@@ -1197,111 +1900,95 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
         ) || legacyPartner?.id || ""
     );
     const [dailyIntMonth, setDailyIntMonth] = useState(initialRecord?.dailyIntMonth ?? defaultMonth);
-    const [allocations, setAllocations] = useState(() =>
-        Array.isArray(initialRecord?.allocations) && initialRecord.allocations.length > 0
-            ? initialRecord.allocations.map((allocation, index) => ({
-                id: allocation.id ?? `alloc-${index + 1}`,
-                company: allocation.company ?? "",
-                principal: String(allocation.principal ?? ""),
-                dailyInterest: allocation.dailyInterest == null ? "" : String(allocation.dailyInterest),
-                noOfDays: allocation.noOfDays == null ? "" : String(allocation.noOfDays),
-            }))
-            : [{ id: "alloc-1", company: "", principal: "", dailyInterest: "", noOfDays: "" }]
-    );
+    const [allocations, setAllocations] = useState(() => mapRecordAllocationsToForm(initialRecord));
     const [error, setError] = useState(null);
     const boxRef = useRef(null);
     const nextAllocId = useRef(allocations.length + 1);
+    const autoSelectedArdentAllocId = useRef(null);
     const id = useId();
 
-    useEffect(() => {
-        const prev = document.activeElement;
-        boxRef.current?.querySelector("input,select")?.focus();
-        const key = (e) => {
-            if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[data-slot=select-content],[data-slot=popover-content]"))
-                onClose();
-            if (e.key === "Tab" && boxRef.current) {
-                const els = [...boxRef.current.querySelectorAll("input:not([disabled]),select:not([disabled]),button:not([disabled])")];
-                const first = els[0];
-                const last = els[els.length - 1];
-                if (e.shiftKey && document.activeElement === first) {
-                    e.preventDefault();
-                    last?.focus();
-                }
-                else if (!e.shiftKey && document.activeElement === last) {
-                    e.preventDefault();
-                    first?.focus();
-                }
-            }
-        };
-        document.addEventListener("keydown", key);
-        return () => {
-            document.removeEventListener("keydown", key);
-            prev?.focus?.();
-        };
-    }, [onClose]);
+    useModalFocusTrap(boxRef, onClose);
 
     const isDailyInt = incentiveType === DAILY_INT_TYPE;
+    const isArdent = incentiveType === "Ardent";
     const baseRatePct = INCENTIVE_TYPES.find((t) => t.label === incentiveType)?.rate ?? 0.05;
 
-    const parsedAllocations = allocations.map((a) => {
-        const val = parseIndianNumber(a.principal);
-        const principal = Number.isFinite(val) && val > 0 ? val : 0;
-        const dailyVal = parseIndianNumber(a.dailyInterest);
-        const dailyIntNum = Number.isFinite(dailyVal) && dailyVal > 0 ? dailyVal : 0;
-        const daysVal = Number.parseInt(a.noOfDays, 10);
-        const daysNum = Number.isFinite(daysVal) && daysVal > 0 ? daysVal : 0;
-        const tierRate = isDailyInt ? getDailyIntTierRate(dailyIntNum) : baseRatePct;
-        const interestTotal = dailyIntNum * daysNum;
-        const reward = isDailyInt
-            ? computeDailyIntShareReward(dailyIntNum, daysNum)
-            : principal * (baseRatePct / 100);
-        return { ...a, principalNum: principal, dailyIntNum, daysNum, tierRate, interestTotal, reward };
-    });
-
-    const totalDisbursed = parsedAllocations.reduce((sum, a) => sum + a.principalNum, 0);
-    const netReward = Math.round(parsedAllocations.reduce((sum, a) => sum + a.reward, 0) * 100) / 100;
-    const totalInterest = parsedAllocations.reduce((sum, a) => sum + (a.dailyIntNum >= 300 && a.daysNum > 0 ? a.interestTotal : 0), 0);
-
-    const activeDailyRates = parsedAllocations
-        .filter((a) => a.dailyIntNum >= 300)
-        .map((a) => a.tierRate);
-    const footerRateLabel = isDailyInt
-        ? activeDailyRates.length === 0
-            ? "2.5% - 7.5% Int"
-            : Math.min(...activeDailyRates) === Math.max(...activeDailyRates)
-                ? `${activeDailyRates[0].toFixed(1)}% Int`
-                : `${Math.min(...activeDailyRates).toFixed(1)}% - ${Math.max(...activeDailyRates).toFixed(1)}% Int`
-        : `${baseRatePct.toFixed(2)}%`;
-
-    const effectiveRatePct = isDailyInt
-        ? totalInterest > 0
-            ? Math.round((netReward / totalInterest) * 10000) / 100
-            : 2.5
-        : baseRatePct;
+    const { parsedAllocations, totalDisbursed, netReward, footerRateLabel, effectiveRatePct } = evaluateAllocationRows(
+        allocations,
+        incentiveType,
+        baseRatePct
+    );
 
     const addAllocation = () => {
-        if (allocations.length >= COMPANIES.length)
-            return;
         const num = nextAllocId.current++;
-        setAllocations((prev) => (prev.length >= COMPANIES.length
-            ? prev
-            : [...prev, { id: `alloc-${Date.now()}-${num}`, company: "", principal: "", dailyInterest: "", noOfDays: "" }]));
+        setAllocations((prev) => [
+            ...prev,
+            { id: `alloc-${Date.now()}-${num}`, company: "", isOtherCompany: false, principal: "", dailyInterest: "", noOfDays: "" },
+        ]);
         setError(null);
     };
+
+    const isLockedArdentAlloc = (alloc) => isArdent && alloc?.company === "ARDENT";
 
     const removeAllocation = (allocId) => {
         if (allocations.length <= 1)
             return;
+        if (allocations.some((a) => a.id === allocId && isLockedArdentAlloc(a)))
+            return;
+        if (autoSelectedArdentAllocId.current === allocId)
+            autoSelectedArdentAllocId.current = null;
         setAllocations((prev) => prev.filter((a) => a.id !== allocId));
         setError(null);
     };
 
     const updateAllocation = (allocId, patch) => {
+        const hasCompanyPatch = Object.prototype.hasOwnProperty.call(patch, "company");
+        if (hasCompanyPatch && allocations.some((a) => a.id === allocId && isLockedArdentAlloc(a)))
+            return;
+        if (hasCompanyPatch && autoSelectedArdentAllocId.current === allocId)
+            autoSelectedArdentAllocId.current = null;
         setAllocations((prev) => {
-            if (patch.company && prev.some((a) => a.id !== allocId && a.company === patch.company))
+            if (hasCompanyPatch && prev.some((a) => a.id === allocId && isLockedArdentAlloc(a)))
+                return prev;
+            if (patch.isOtherCompany === false && patch.company && prev.some((a) => a.id !== allocId && a.company === patch.company))
                 return prev;
             return prev.map((a) => (a.id === allocId ? { ...a, ...patch } : a));
         });
+        setError(null);
+    };
+
+    const handleCompanySelectChange = (allocId, selectedValue) => {
+        if (selectedValue === OTHER_COMPANY_OPTION) {
+            updateAllocation(allocId, { isOtherCompany: true, company: "" });
+            window.requestAnimationFrame(() => {
+                document.getElementById(`${id}-co-other-${allocId}`)?.focus();
+            });
+            return;
+        }
+        updateAllocation(allocId, { isOtherCompany: false, company: selectedValue });
+    };
+
+    const handleIncentiveTypeChange = (nextType) => {
+        setIncentiveType(nextType);
+        if (nextType === "Ardent") {
+            if (allocations.some((a) => a.company === "ARDENT")) {
+                autoSelectedArdentAllocId.current = null;
+            }
+            else {
+                const emptyIdx = allocations.findIndex((a) => !a.company);
+                const targetIdx = allocations.length === 1 || emptyIdx === -1 ? 0 : emptyIdx;
+                const targetAlloc = allocations[targetIdx];
+                if (targetAlloc) {
+                    autoSelectedArdentAllocId.current = targetAlloc.id;
+                    setAllocations((prev) => prev.map((a, idx) => (idx === targetIdx ? { ...a, company: "ARDENT", isOtherCompany: false } : a)));
+                }
+            }
+        }
+        else if (incentiveType === "Ardent" && autoSelectedArdentAllocId.current) {
+            const autoAllocId = autoSelectedArdentAllocId.current;
+            autoSelectedArdentAllocId.current = null;
+            setAllocations((prev) => prev.map((a) => (a.id === autoAllocId && a.company === "ARDENT" ? { ...a, company: "", isOtherCompany: false } : a)));
+        }
         setError(null);
     };
 
@@ -1332,22 +2019,13 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
             setError("Select a month for Daily Int.");
             return;
         }
-        const invalidAlloc = parsedAllocations.find((a) => !a.company || a.principalNum <= 0);
-        if (invalidAlloc) {
-            setError("Select a company and enter a principal amount greater than ₹0 for every allocation.");
-            return;
-        }
-        const chosenCompanies = parsedAllocations.map((a) => a.company).filter(Boolean);
-        if (new Set(chosenCompanies).size !== chosenCompanies.length) {
-            setError("Each share must use a different company.");
-            return;
-        }
-        if (isDailyInt) {
-            const invalidDailyInt = parsedAllocations.find((a) => a.dailyIntNum < 300 || a.daysNum < 1);
-            if (invalidDailyInt) {
-                setError("Enter Daily Interest (min ₹300) and No. of Days (1 or more) for every allocation.");
-                return;
+        const allocResult = validateAllocationRows(parsedAllocations, { isDailyInt, id });
+        if (allocResult.error) {
+            setError(allocResult.error);
+            if (allocResult.focusTargetId) {
+                document.getElementById(allocResult.focusTargetId)?.focus();
             }
+            return;
         }
 
         const resolvedRecipientId =
@@ -1374,46 +2052,41 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
             state: initialRecord?.state ?? "pending",
             ...(isDailyInt ? { dailyIntMonth } : {}),
             ratePct: effectiveRatePct,
-            allocations: parsedAllocations.map((a) => ({
-                id: a.id,
-                company: a.company,
-                principal: a.principalNum,
-                ...(isDailyInt ? { dailyInterest: a.dailyIntNum, noOfDays: a.daysNum } : {}),
-            })),
+            allocations: allocResult.allocations,
             disbursedAmount: totalDisbursed,
             rewardAmount: netReward,
         });
     };
 
     const fieldShell = "relative flex h-10 items-center rounded-xl border border-input bg-card px-3 shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] transition-[border-color,box-shadow] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-within:border-[var(--fy-600)] focus-within:ring-[3px] focus-within:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)]";
-    const innerInput = "w-full min-w-0 bg-transparent text-[13.5px] font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground/70";
+    const innerInput = ALLOCATION_INPUT_CLASS;
 
     return (<motion.div className="fixed inset-0 z-[60] grid place-items-center p-3 sm:p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <button type="button" tabIndex={-1} aria-label="Close dialog" className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[5px]" onClick={onClose}/>
       <motion.form ref={boxRef} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} noValidate onSubmit={(e) => {
             e.preventDefault();
             submitForm();
-        }} initial={{ opacity: 0, y: 14, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.16 } }} transition={{ duration: 0.28, ease: E_OUT }} className="relative flex max-h-[92dvh] w-full max-w-[700px] flex-col overflow-hidden rounded-[22px] border border-border/90 bg-card text-foreground shadow-[0_28px_80px_-20px_rgb(10_18_13/0.42)]">
+        }} initial={{ opacity: 0, y: 14, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.16 } }} transition={{ duration: 0.28, ease: E_OUT }} className="relative flex max-h-[92dvh] w-full max-w-[700px] xl:max-w-[740px] flex-col overflow-hidden rounded-[22px] border border-border/90 bg-card text-foreground shadow-[0_28px_80px_-20px_rgb(10_18_13/0.42)]">
         {/* Ambient Header */}
         <div className="relative border-b border-border px-4 py-4 sm:px-6">
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-[radial-gradient(85%_85%_at_18%_0%,color-mix(in_srgb,var(--fy-400)_16%,transparent),transparent_72%)]"/>
-          <div className="relative flex items-start justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-3.5">
+          <div className="relative flex items-center justify-between gap-3 sm:items-start sm:gap-4">
+            <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
               <span className="grid size-10.5 flex-none place-items-center rounded-xl border border-[color-mix(in_srgb,var(--fy-600)_24%,transparent)] bg-[var(--fy-soft)] text-[var(--fy-text)]">
                 {isEdit ? <Pencil className="size-5" strokeWidth={1.85}/> : <BadgePlus className="size-5" strokeWidth={1.85}/>}
               </span>
               <div className="min-w-0">
-                <h2 id={`${id}-title`} className="text-[17px] font-semibold leading-snug tracking-[-0.025em] text-foreground sm:text-[18px]">
+                <h2 id={`${id}-title`} className="truncate text-[17px] font-semibold leading-tight tracking-[-0.025em] text-foreground sm:text-[18px] sm:leading-snug">
                   {isEdit ? (isScheduledEdit ? "Edit Scheduled Incentive" : "Edit Incentive Record") : "New Incentive Record"}
                 </h2>
-                <p className="mt-0.5 line-clamp-2 text-[12px] text-muted-foreground sm:truncate sm:text-[12.5px]">
+                <p className="mt-0.5 hidden text-[12.5px] text-muted-foreground sm:block sm:truncate">
                   {isEdit
                     ? "Update recipient, company allocations, and calculated staff incentive amounts."
                     : "Record disbursed amounts and automatically calculate staff incentives."}
                 </p>
               </div>
             </div>
-            <button type="button" onClick={onClose} aria-label="Close" className="fy-focus inline-flex size-8 flex-none items-center justify-center rounded-full bg-muted/65 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+            <button type="button" onClick={onClose} aria-label="Close" className="fy-focus inline-flex size-8 flex-none items-center justify-center rounded-full bg-muted/65 text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)]">
               <X className="size-4" strokeWidth={1.95}/>
             </button>
           </div>
@@ -1423,13 +2096,13 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
         <div className="fy-scroll flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
           {/* Live Payout Summary Strip */}
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-            <div className="rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 sm:px-3.5">
+            <div className="min-w-0 rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 sm:px-3.5">
               <span className="block text-[10.5px] font-medium uppercase tracking-[0.04em] text-muted-foreground sm:text-[11px]">Total Disbursed</span>
               <span className="mt-0.5 block truncate text-[15px] font-semibold tabular-nums tracking-[-0.02em] text-foreground sm:text-[17px]">
                 {formatINR(totalDisbursed)}
               </span>
             </div>
-            <div className="rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 sm:px-3.5">
+            <div className="min-w-0 rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 sm:px-3.5">
               <span className="block text-[10.5px] font-medium uppercase tracking-[0.04em] text-muted-foreground sm:text-[11px]">Applied Tier</span>
               <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[14px] font-semibold tabular-nums text-foreground sm:text-[15px]">
                 <span>{footerRateLabel}</span>
@@ -1438,7 +2111,7 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
                 </span>
               </span>
             </div>
-            <div className="col-span-2 rounded-xl border border-[color-mix(in_srgb,var(--fy-600)_26%,transparent)] bg-[color-mix(in_srgb,var(--fy-soft)_72%,var(--card))] px-3.5 py-2.5 sm:col-span-1">
+            <div className="col-span-2 min-w-0 rounded-xl border border-[color-mix(in_srgb,var(--fy-600)_26%,transparent)] bg-[color-mix(in_srgb,var(--fy-soft)_72%,var(--card))] px-3.5 py-2.5 sm:col-span-1">
               <span className="block text-[10.5px] font-medium uppercase tracking-[0.04em] text-[var(--fy-text)] sm:text-[11px]">Net Reward</span>
               <span className="mt-0.5 block truncate text-[16px] font-semibold tabular-nums tracking-[-0.02em] text-[var(--fy-text)] sm:text-[17px]">
                 {formatINR(netReward)}
@@ -1459,10 +2132,12 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
             </div>
 
             <div className="grid gap-x-4 gap-y-3.5 sm:grid-cols-2">
-              <div className="grid gap-1.5">
-                <Label htmlFor={`${id}-recipient`} className="gap-1 text-[12.5px] font-medium text-foreground/85">
-                  Recipient <span className="text-[var(--fy-rose)]">*</span>
-                </Label>
+              <div className="grid gap-1.5 sm:col-span-2">
+                <div className="flex min-h-5 items-center">
+                  <Label htmlFor={`${id}-recipient`} className="gap-1 text-[12.5px] font-medium text-foreground/85">
+                    Recipient <span className="text-[var(--fy-rose)]">*</span>
+                  </Label>
+                </div>
                 <FySelect id={`${id}-recipient`} value={recipientId} placeholder={recipients.length > 0 ? "Select Recipient..." : "No User accounts added"} emptyText="No User accounts added yet. Add a user with the User role in Users." onValueChange={(nextRecipient) => {
             setRecipientId(nextRecipient);
             setError(null);
@@ -1470,9 +2145,11 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
               </div>
 
               <div className="grid gap-1.5">
-                <Label htmlFor={`${id}-client`} className="gap-1 text-[12.5px] font-medium text-foreground/85">
-                  Client Name <span className="text-[var(--fy-rose)]">*</span>
-                </Label>
+                <div className="flex min-h-5 items-center">
+                  <Label htmlFor={`${id}-client`} className="gap-1 text-[12.5px] font-medium text-foreground/85">
+                    Client Name <span className="text-[var(--fy-rose)]">*</span>
+                  </Label>
+                </div>
                 <div className={fieldShell}>
                   <IdCard className="mr-2 size-4 flex-none text-muted-foreground/70" strokeWidth={1.75}/>
                   <input id={`${id}-client`} name="fy-client" type="text" value={clientName} maxLength={60} placeholder="Client name" onChange={(e) => {
@@ -1483,14 +2160,14 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
               </div>
 
               <div className="grid gap-1.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex min-h-5 items-center justify-between gap-2">
                   <label htmlFor={`${id}-date`} className="text-[12.5px] font-medium text-foreground/85">
                     Disbursed Date <span className="text-[var(--fy-rose)]">*</span>
                   </label>
                   <button type="button" onClick={() => {
             setDisbursedDate(todayIso);
             setError(null);
-        }} className="fy-focus rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--fy-text)] transition-colors hover:bg-[var(--fy-soft)]">
+        }} className="fy-focus inline-flex h-5 items-center rounded-md px-1.5 text-[11.5px] font-medium text-[var(--fy-text)] transition-colors hover:bg-[var(--fy-soft)]">
                     Set Today
                   </button>
                 </div>
@@ -1501,13 +2178,12 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
               </div>
 
               <div className="grid gap-1.5">
-                <Label htmlFor={`${id}-type`} className="gap-1 text-[12.5px] font-medium text-foreground/85">
-                  Incentive Type <span className="text-[var(--fy-rose)]">*</span>
-                </Label>
-                <FySelect id={`${id}-type`} value={incentiveType} onValueChange={(nextType) => {
-            setIncentiveType(nextType);
-            setError(null);
-        }} options={INCENTIVE_TYPES.map((t) => ({
+                <div className="flex min-h-5 items-center">
+                  <Label htmlFor={`${id}-type`} className="gap-1 text-[12.5px] font-medium text-foreground/85">
+                    Incentive Type <span className="text-[var(--fy-rose)]">*</span>
+                  </Label>
+                </div>
+                <FySelect id={`${id}-type`} value={incentiveType} onValueChange={handleIncentiveTypeChange} options={INCENTIVE_TYPES.map((t) => ({
             value: t.label,
             label: t.label,
             dot: t.dot,
@@ -1546,117 +2222,7 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
           </section>
 
           {/* Section 2: Company Allocations */}
-          <section aria-labelledby={`${id}-s2`}>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <span className="inline-flex h-5 items-center rounded-md bg-[var(--fy-soft)] px-1.5 text-[11px] font-semibold tabular-nums text-[var(--fy-text)]">
-                  02
-                </span>
-                <h3 id={`${id}-s2`} className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">
-                  Company Allocations
-                </h3>
-                <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
-                  {allocations.length} {allocations.length === 1 ? "share" : "shares"}
-                </span>
-                <div aria-hidden="true" className="hidden h-px flex-1 bg-border/80 sm:block"/>
-              </div>
-              <Button type="button" variant="outline" size="sm" disabled={allocations.length >= COMPANIES.length} title={allocations.length >= COMPANIES.length ? `All ${COMPANIES.length} companies have a share` : undefined} onClick={addAllocation} className="h-8 gap-1.5 rounded-lg border-border bg-card px-2.5 text-xs font-medium shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] hover:bg-muted/70">
-                <Plus className="size-3.5"/>
-                Add share
-              </Button>
-            </div>
-
-            <div className="grid gap-2.5">
-              <AnimatePresence initial={false}>
-                {parsedAllocations.map((alloc, idx) => (<motion.div key={alloc.id} layout="position" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8, transition: { duration: 0.16 } }} transition={{ duration: 0.25, ease: E_OUT }} className="rounded-xl border border-border bg-muted/30 p-3.5 transition-colors hover:border-[color-mix(in_srgb,var(--fy-600)_25%,var(--border))]">
-                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[12px] font-semibold tabular-nums text-muted-foreground">
-                          Share {String(idx + 1).padStart(2, "0")}
-                        </span>
-                        {alloc.company ? (<span className="rounded-md bg-card px-2 py-0.5 text-[11.5px] font-medium text-foreground shadow-[0_0_0_1px_var(--border)]">
-                            {alloc.company}
-                          </span>) : null}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {isDailyInt && alloc.dailyIntNum >= 300 ? (<span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted-foreground">
-                            {alloc.tierRate.toFixed(1)}% tier
-                          </span>) : isDailyInt && alloc.dailyIntNum > 0 ? (<span className="rounded-md bg-[var(--fy-amber-bg)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--fy-amber)]">
-                            Min ₹300
-                          </span>) : null}
-                        <span className={`rounded-md px-2 py-0.5 text-[11.5px] font-semibold tabular-nums ${alloc.reward > 0
-                ? "bg-[var(--fy-soft)] text-[var(--fy-text)]"
-                : "bg-muted text-muted-foreground"}`}>
-                          +{formatINR(Math.round(alloc.reward * 100) / 100)}
-                        </span>
-                        <button type="button" disabled={allocations.length <= 1} onClick={() => removeAllocation(alloc.id)} aria-label={`Remove allocation ${idx + 1}`} className="fy-focus inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-card hover:text-[var(--fy-rose)] disabled:cursor-not-allowed disabled:opacity-30">
-                          <Trash2 className="size-3.5" strokeWidth={1.85}/>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr]">
-                      <div className="grid gap-1.5">
-                        <Label htmlFor={`${id}-co-${alloc.id}`} className="gap-1 text-[12px] font-medium text-muted-foreground">
-                          Company Name <span className="text-[var(--fy-rose)]">*</span>
-                        </Label>
-                        <FySelect id={`${id}-co-${alloc.id}`} value={alloc.company} placeholder="Select Company..." onValueChange={(company) => updateAllocation(alloc.id, { company })} leading={<Building2 className="size-4 flex-none text-muted-foreground/70" strokeWidth={1.75}/>} options={COMPANIES.map((c) => {
-                            const isUsedElsewhere = allocations.some((other) => other.id !== alloc.id && other.company === c);
-                            return {
-                                value: c,
-                                label: c,
-                                disabled: isUsedElsewhere,
-                                disabledReason: isUsedElsewhere ? "Already selected" : undefined,
-                            };
-                        })}/>
-                      </div>
-
-                      <div className="grid gap-1.5">
-                        <Label htmlFor={`${id}-amt-${alloc.id}`} className="gap-1 text-[12px] font-medium text-muted-foreground">
-                          Principal Amount <span className="text-[var(--fy-rose)]">*</span>
-                        </Label>
-                        <div className="relative flex h-10 items-stretch overflow-hidden rounded-lg border border-input bg-card shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] transition-[border-color,box-shadow] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-within:border-[var(--fy-600)] focus-within:ring-[3px] focus-within:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)]">
-                          <span aria-hidden="true" className="flex select-none items-center border-r border-border bg-muted/45 px-3 text-[13px] font-semibold text-muted-foreground">
-                            ₹
-                          </span>
-                          <IndianCurrencyInput id={`${id}-amt-${alloc.id}`} placeholder="0" value={alloc.principal} onValueChange={(nextPrincipal) => updateAllocation(alloc.id, { principal: nextPrincipal })} className="h-full border-0 bg-transparent px-3 text-[13.5px] font-semibold tabular-nums shadow-none focus-visible:ring-0 dark:bg-transparent"/>
-                        </div>
-                      </div>
-                    </div>
-
-                    <AnimatePresence initial={false}>
-                      {isDailyInt ? (<motion.div key={`${alloc.id}-daily`} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.22, ease: E_OUT }} className="overflow-hidden">
-                          <div className="mt-3 rounded-lg border border-[color-mix(in_srgb,var(--fy-600)_28%,var(--border))] bg-[color-mix(in_srgb,var(--fy-soft)_42%,transparent)] p-3">
-                            <div className="grid gap-3 sm:grid-cols-2">
-                              <div className="grid gap-1.5">
-                                <Label htmlFor={`${id}-daily-int-${alloc.id}`} className="gap-1 text-[12px] font-medium text-foreground/85">
-                                  Daily Interest (₹) <span className="text-[var(--fy-rose)]">*</span>
-                                </Label>
-                                <div className="relative flex h-10 items-stretch overflow-hidden rounded-lg border border-input bg-card shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] transition-[border-color,box-shadow] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-within:border-[var(--fy-600)] focus-within:ring-[3px] focus-within:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)]">
-                                  <span aria-hidden="true" className="flex select-none items-center border-r border-border bg-muted/45 px-3 text-[13px] font-semibold text-muted-foreground">
-                                    ₹
-                                  </span>
-                                  <IndianCurrencyInput id={`${id}-daily-int-${alloc.id}`} placeholder="Min ₹300" value={alloc.dailyInterest} onValueChange={(nextDaily) => updateAllocation(alloc.id, { dailyInterest: nextDaily })} className="h-full border-0 bg-transparent px-3 text-[13.5px] font-semibold tabular-nums shadow-none focus-visible:ring-0 dark:bg-transparent"/>
-                                </div>
-                              </div>
-
-                              <div className="grid gap-1.5">
-                                <Label htmlFor={`${id}-days-${alloc.id}`} className="gap-1 text-[12px] font-medium text-foreground/85">
-                                  No. of Days <span className="text-[var(--fy-rose)]">*</span>
-                                </Label>
-                                <Input id={`${id}-days-${alloc.id}`} type="number" min="1" step="1" placeholder="e.g. 15, 30" value={alloc.noOfDays} onChange={(e) => updateAllocation(alloc.id, { noOfDays: e.target.value })} className="h-10 rounded-lg border border-input bg-card px-3 text-[13.5px] font-medium tabular-nums shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] focus-visible:border-[var(--fy-600)] focus-visible:ring-[3px] focus-visible:ring-[color-mix(in_srgb,var(--fy-600)_15%,transparent)] dark:bg-card"/>
-                              </div>
-                            </div>
-                            <p className="mt-2 text-[11px] text-muted-foreground">
-                              Price range (min ₹300): ₹300–₹399 → 2.5% · ₹400–₹499 → 5% · ₹500+ → 7.5%
-                            </p>
-                          </div>
-                        </motion.div>) : null}
-                    </AnimatePresence>
-                  </motion.div>))}
-              </AnimatePresence>
-            </div>
-          </section>
+          <CompanyAllocationsSection id={id} allocationsCount={allocations.length} parsedAllocations={parsedAllocations} isDailyInt={isDailyInt} isLockedArdentAlloc={isLockedArdentAlloc} showReward sectionNumber="02" onAdd={addAllocation} onRemove={removeAllocation} onUpdate={updateAllocation} onCompanySelectChange={handleCompanySelectChange}/>
 
           {error ? (<p role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--fy-rose)_28%,transparent)] bg-[var(--fy-rose-bg)] px-3 py-2 text-[12.5px] font-medium text-[var(--fy-rose)]">
               {error}
@@ -1665,15 +2231,16 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/30 px-4 py-3.5 sm:px-6">
-          <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-            <span>
-              Fields marked <span className="text-[var(--fy-rose)]">*</span> are required
-            </span>
-            {!isEdit && dispatchMode !== VERIFIER_DISPATCH_MODES.IMMEDIATELY ? (<span className="inline-flex items-center gap-1 rounded-full bg-[#e0f2fe] px-2.5 py-0.5 text-[11px] font-medium text-[#0369a1] dark:bg-[#102d40] dark:text-[#7dd3fc]">
-                <Clock3 className="size-3" strokeWidth={2}/>
-                Sends to Verifier {formatScheduledReleaseDate(computeVerifierReleaseAt(dispatchMode, undefined, dispatchDay))}
-              </span>) : null}
-          </div>
+          {(!isEdit || isScheduledEdit) && dispatchMode !== VERIFIER_DISPATCH_MODES.IMMEDIATELY ? (() => {
+              const previewReleaseIso = computeVerifierReleaseAt(dispatchMode, disbursedDate || todayIso, dispatchDay);
+              const previewIsFuture = Boolean(previewReleaseIso && new Date(previewReleaseIso).getTime() > today.getTime());
+              return (<span className="inline-flex items-center gap-1 rounded-full bg-[#e0f2fe] px-2.5 py-0.5 text-[11px] font-medium text-[#0369a1] dark:bg-[#102d40] dark:text-[#7dd3fc]">
+                  <Clock3 className="size-3" strokeWidth={2}/>
+                  {previewIsFuture
+                      ? `Sends to Verifier ${formatScheduledReleaseDate(previewReleaseIso)}`
+                      : "Saved as Scheduled · Long press row to send immediately"}
+                </span>);
+          })() : null}
 
           <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
             <Button type="button" variant="outline" size="lg" onClick={onClose} className="h-10 flex-1 rounded-lg border-border bg-card px-4 text-[13.5px] font-medium text-foreground hover:bg-muted sm:h-9 sm:flex-none">
@@ -1681,7 +2248,7 @@ function IncentiveRecordDialog({ today, people, recipients = [], partners = [], 
             </Button>
             <button type="submit" className="fy-primary fy-focus inline-flex h-10 flex-[1.3] items-center justify-center gap-1.5 rounded-lg px-4 text-[13.5px] font-medium shadow-[0_1px_2px_0_rgb(13_24_17/0.2)] transition-[filter,transform] active:translate-y-px sm:h-9 sm:flex-none">
               <Check className="size-3.5" strokeWidth={2.2}/>
-              {initialRecord ? "Save Changes" : "Save & Send Request"}
+              {initialRecord ? "Save Changes" : "Save"}
             </button>
           </div>
         </div>
@@ -1700,7 +2267,6 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
     const [error, setError] = useState(null);
     const [fieldErrors, setFieldErrors] = useState({});
     const boxRef = useRef(null);
-    const roleRefs = useRef([]);
     const id = useId();
 
     useEffect(() => {
@@ -1741,18 +2307,6 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
         setFieldErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
     };
 
-    const onRoleKeyDown = (e, idx) => {
-        const steps = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
-        const step = steps[e.key];
-        if (step === undefined)
-            return;
-        e.preventDefault();
-        const nextIdx = (idx + step + USER_ROLE_OPTIONS.length) % USER_ROLE_OPTIONS.length;
-        setRole(USER_ROLE_OPTIONS[nextIdx].value);
-        clearFieldError("role");
-        roleRefs.current[nextIdx]?.focus();
-    };
-
     const submitForm = () => {
         const finalName = formatLeadingCaps(cleanName.replace(/\s+/g, " ")).slice(0, 60);
         const finalEmpCode = cleanEmpCode.slice(0, 24);
@@ -1775,6 +2329,10 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
             nextErrors.role = "Select a role (Admin, Verifier, Partner, MD, Accounts, or User).";
         if (!isEdit && !password.trim())
             nextErrors.password = "Create a password for portal login.";
+        else if (!isEdit && password.length < 8)
+            nextErrors.password = "Password must be at least 8 characters.";
+        else if (isEdit && password.length > 0 && password.length < 8)
+            nextErrors.password = "New password must be at least 8 characters.";
 
         if (Object.keys(nextErrors).length > 0) {
             setFieldErrors(nextErrors);
@@ -1787,7 +2345,7 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
             else if (nextErrors.email)
                 boxRef.current?.querySelector("[name=fy-user-email]")?.focus();
             else if (nextErrors.role)
-                roleRefs.current[0]?.focus();
+                document.getElementById(`${id}-role`)?.focus();
             else if (nextErrors.password)
                 boxRef.current?.querySelector("[name=fy-user-password]")?.focus();
             return;
@@ -1809,9 +2367,11 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
 
     return (<motion.div className="fixed inset-0 z-[60] grid place-items-center p-3 sm:p-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <button type="button" tabIndex={-1} aria-label="Close dialog" className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[5px]" onClick={onClose}/>
-      <motion.form ref={boxRef} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} noValidate onSubmit={(e) => {
-            e.preventDefault();
-            submitForm();
+      <motion.div ref={boxRef} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} onKeyDown={(e) => {
+            if (e.key === "Enter" && e.target?.tagName === "INPUT") {
+                e.preventDefault();
+                submitForm();
+            }
         }} initial={{ opacity: 0, y: 14, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.16 } }} transition={{ duration: 0.28, ease: E_OUT }} className="relative flex max-h-[92dvh] w-full max-w-[568px] flex-col overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-[0_24px_64px_-16px_rgb(13_24_17/0.35)]">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4 sm:px-6">
@@ -1828,7 +2388,7 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
               </p>
             </div>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="fy-focus inline-flex size-8 flex-none items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+          <button type="button" onClick={onClose} aria-label="Close" className="fy-focus inline-flex size-8 flex-none items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)]">
             <X className="size-4" strokeWidth={1.95}/>
           </button>
         </div>
@@ -1883,7 +2443,7 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
                   </Label>
                   <div className={fieldShell(Boolean(fieldErrors.email))}>
                     <Mail className="mr-2.5 size-4 flex-none text-muted-foreground/70" strokeWidth={1.8}/>
-                    <Input id={`${id}-email`} name="fy-user-email" type="email" required aria-required="true" aria-invalid={Boolean(fieldErrors.email)} maxLength={80} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="name@credflow.app" value={email} onChange={(e) => {
+                    <Input id={`${id}-email`} name="fy-user-email" type="text" inputMode="email" aria-required="true" aria-invalid={Boolean(fieldErrors.email)} maxLength={80} autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder="name@credflow.app" value={email} onChange={(e) => {
             setEmail(e.target.value.toLowerCase());
             clearFieldError("email");
         }} className={innerInputCls}/>
@@ -1908,37 +2468,25 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
 
             <div className="grid gap-4">
               <div className="grid gap-1.5">
-                <Label id={`${id}-role-label`} className="gap-1 text-[12.5px] font-medium text-foreground/85">
+                <Label htmlFor={`${id}-role`} className="gap-1 text-[12.5px] font-medium text-foreground/85">
                   Workspace Role <span className="text-[var(--fy-rose)]">*</span>
                 </Label>
-                <div role="radiogroup" aria-labelledby={`${id}-role-label`} aria-required="true" className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-3">
-                  {USER_ROLE_OPTIONS.map((opt, idx) => {
-            const selected = role === opt.value;
-            return (<button key={opt.value} ref={(el) => {
-                    roleRefs.current[idx] = el;
-                }} type="button" role="radio" aria-checked={selected} tabIndex={selected || (!roleValid && idx === 0) ? 0 : -1} onClick={() => {
-                    setRole(opt.value);
-                    clearFieldError("role");
-                }} onKeyDown={(e) => onRoleKeyDown(e, idx)} className={`fy-focus flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all ${selected
-                    ? "border-[var(--fy-600)] bg-[color-mix(in_srgb,var(--fy-soft)_65%,var(--card))] shadow-[0_0_0_1px_var(--fy-600)]"
-                    : fieldErrors.role
-                        ? "border-[var(--fy-rose)] bg-card hover:bg-muted/45"
-                        : "border-border bg-card hover:border-foreground/20 hover:bg-muted/45"}`}>
-                        <div className="flex w-full items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-foreground">
-                            <span aria-hidden="true" className={`size-2 rounded-full ${opt.dot}`}/>
-                            {opt.label}
-                          </span>
-                          {selected ? (<span className="grid size-4 place-items-center rounded-full bg-[var(--fy-700)] text-[#f2f8f4]">
-                              <Check className="size-2.5" strokeWidth={2.8}/>
-                            </span>) : null}
-                        </div>
-                        <span className="text-[11.5px] leading-snug text-muted-foreground">
-                          {opt.desc}
-                        </span>
-                      </button>);
-        })}
-                </div>
+                <FySelect
+                  id={`${id}-role`}
+                  ariaLabel="Workspace Role"
+                  value={role}
+                  placeholder="Select a role..."
+                  onValueChange={(nextRole) => {
+                      setRole(nextRole);
+                      clearFieldError("role");
+                  }}
+                  className={fieldErrors.role ? "border-[var(--fy-rose)]" : ""}
+                  options={USER_ROLE_OPTIONS.map(({ value, label, dot }) => ({
+                      value,
+                      label,
+                      dot,
+                  }))}
+                />
                 {fieldErrors.role ? <p className="text-[11.5px] font-medium text-[var(--fy-rose)]">{fieldErrors.role}</p> : null}
               </div>
 
@@ -1949,10 +2497,16 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
                 </Label>
                 <div className={fieldShell(Boolean(fieldErrors.password))}>
                   <Lock className="mr-2.5 size-4 flex-none text-muted-foreground/70" strokeWidth={1.8}/>
-                  <Input id={`${id}-password`} name="fy-user-password" type={showPassword ? "text" : "password"} required={!isEdit} aria-required={!isEdit} aria-invalid={Boolean(fieldErrors.password)} maxLength={64} autoComplete="new-password" placeholder={isEdit ? "Leave blank to keep current password" : "Create sign-in password"} value={password} onChange={(e) => {
+                  <Input id={`${id}-password`} name="fy-user-password" type="text" aria-required={!isEdit} aria-invalid={Boolean(fieldErrors.password)} maxLength={64} autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" placeholder={isEdit ? "Leave blank to keep current password" : "Minimum 8 characters"} value={password} onCopy={(e) => {
+            if (!showPassword)
+                e.preventDefault();
+        }} onCut={(e) => {
+            if (!showPassword)
+                e.preventDefault();
+        }} onChange={(e) => {
             setPassword(e.target.value);
             clearFieldError("password");
-        }} className={`${innerInputCls} pr-2`}/>
+        }} className={`${innerInputCls} pr-2 ${!showPassword ? "fy-masked-secret" : ""}`}/>
                   <button type="button" onClick={() => setShowPassword((s) => !s)} aria-label={showPassword ? "Hide password" : "Show password"} className="fy-focus ml-1 inline-flex size-8 flex-none items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground">
                     {showPassword ? <EyeOff className="size-4" strokeWidth={1.85}/> : <Eye className="size-4" strokeWidth={1.85}/>}
                   </button>
@@ -1973,13 +2527,171 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
             <Button type="button" variant="outline" size="lg" onClick={onClose} className="h-10 flex-1 rounded-lg border-border bg-card px-4 text-[13.5px] font-medium text-foreground hover:bg-muted sm:h-9 sm:flex-none">
               Cancel
             </Button>
-            <button type="submit" className="fy-primary fy-focus inline-flex h-10 flex-[1.3] items-center justify-center gap-1.5 rounded-lg px-4 text-[13.5px] font-medium shadow-[0_1px_2px_0_rgb(13_24_17/0.2)] transition-[filter,transform] active:translate-y-px sm:h-9 sm:flex-none">
+            <button type="button" onClick={submitForm} className="fy-primary fy-focus inline-flex h-10 flex-[1.3] items-center justify-center gap-1.5 rounded-lg px-4 text-[13.5px] font-medium shadow-[0_1px_2px_0_rgb(13_24_17/0.2)] transition-[filter,transform] active:translate-y-px sm:h-9 sm:flex-none">
               {isEdit ? <Check className="size-3.5" strokeWidth={2.2}/> : <UserPlus className="size-3.5" strokeWidth={2}/>}
               {isEdit ? "Save Changes" : "Create User"}
             </button>
           </div>
         </div>
-      </motion.form>
+      </motion.div>
+    </motion.div>);
+}
+
+/** Modal card displaying a user's profile details. */
+function UserDetailsDialog({ user, currentUserId, onClose, onEdit, onDelete }) {
+    const id = useId();
+    const boxRef = useRef(null);
+    const rawName = String(user?.name || "").trim();
+    const displayName = formatLeadingCaps(rawName || "Member");
+    const isSelf = Boolean(currentUserId && user?.id === currentUserId);
+    const roleOption = USER_ROLE_OPTIONS.find((opt) => opt.value === user?.role);
+    const createdLabel = user?.createdAt ? formatApprovalDateTime(user.createdAt) : "—";
+
+    useEffect(() => {
+        const prev = document.activeElement;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        boxRef.current?.querySelector("[data-close-user-details]")?.focus();
+        const key = (e) => {
+            if (e.key === "Escape") {
+                onClose();
+            }
+            if (e.key === "Tab" && boxRef.current) {
+                const els = [...boxRef.current.querySelectorAll("button:not([disabled])")];
+                const first = els[0];
+                const last = els[els.length - 1];
+                if (e.shiftKey && document.activeElement === first) {
+                    e.preventDefault();
+                    last?.focus();
+                }
+                else if (!e.shiftKey && document.activeElement === last) {
+                    e.preventDefault();
+                    first?.focus();
+                }
+            }
+        };
+        document.addEventListener("keydown", key);
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            document.removeEventListener("keydown", key);
+            prev?.focus?.();
+        };
+    }, [onClose]);
+
+    const detailTiles = [
+        {
+            key: "name",
+            label: "Full Name",
+            value: displayName,
+            icon: UserRound,
+        },
+        {
+            key: "empCode",
+            label: "Emp Code",
+            value: user?.empCode || "—",
+            icon: IdCard,
+            valueClassName: "font-mono uppercase tabular-nums",
+        },
+        {
+            key: "email",
+            label: "Email ID",
+            value: user?.email || "—",
+            icon: Mail,
+            spanClassName: "sm:col-span-2",
+            valueClassName: "break-all",
+        },
+        {
+            key: "role",
+            label: "Workspace Role",
+            value: roleOption?.label || user?.role || "User",
+            icon: ShieldCheck,
+        },
+        {
+            key: "createdAt",
+            label: "Added On",
+            value: createdLabel || "—",
+            icon: CalendarDays,
+            valueClassName: "tabular-nums",
+        },
+    ];
+
+    return (<motion.div className="fixed inset-0 z-[60] grid place-items-center p-3 sm:p-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <button type="button" tabIndex={-1} aria-label="Close user details" className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[5px]" onClick={onClose}/>
+      <motion.div ref={boxRef} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} initial={{ opacity: 0, y: 14, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.16 } }} transition={{ duration: 0.28, ease: E_OUT }} className="relative flex max-h-[92dvh] w-full max-w-[568px] flex-col overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-[0_24px_64px_-16px_rgb(13_24_17/0.35)]">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <Avatar name={displayName} tint={user?.tint || TINTS[0]} size={44}/>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id={`${id}-title`} className="truncate text-[17px] font-semibold leading-snug tracking-[-0.02em] text-foreground">
+                  {displayName}
+                </h2>
+                {isSelf ? (<span className="shrink-0 rounded-full bg-[var(--fy-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--fy-text)]">
+                    You
+                  </span>) : null}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <RoleBadge role={user?.role || "User"}/>
+              </div>
+            </div>
+          </div>
+          <button type="button" data-close-user-details="" onClick={onClose} aria-label="Close" className="fy-focus inline-flex size-8 flex-none items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)]">
+            <X className="size-4" strokeWidth={1.95}/>
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="fy-scroll flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+          <section aria-labelledby={`${id}-s1`}>
+            <div className="mb-3 flex items-center gap-2.5">
+              <span className="inline-flex h-5 items-center rounded-md bg-[var(--fy-soft)] px-1.5 text-[11px] font-semibold tabular-nums text-[var(--fy-text)]">
+                01
+              </span>
+              <h3 id={`${id}-s1`} className="text-[13px] font-semibold tracking-[-0.01em] text-foreground">
+                Member Details
+              </h3>
+              <div aria-hidden="true" className="h-px flex-1 bg-border/80"/>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {detailTiles.map((tile) => {
+                const Icon = tile.icon;
+                return (<div key={tile.key} className={`rounded-xl border border-border/75 bg-muted/35 px-3.5 py-2.5 ${tile.spanClassName || ""}`}>
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.04em] text-muted-foreground">
+                      <Icon className="size-3.5 flex-none text-muted-foreground/80" strokeWidth={1.8}/>
+                      <span>{tile.label}</span>
+                    </div>
+                    <p className={`mt-1 text-[13.5px] font-medium text-foreground ${tile.valueClassName || ""}`}>
+                      {tile.value}
+                    </p>
+                  </div>);
+              })}
+            </div>
+          </section>
+
+        </div>
+
+        {/* Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border bg-muted/30 px-4 py-3.5 sm:px-6">
+          {isSelf ? (<span className="text-[12px] font-medium text-muted-foreground">
+              Active signed-in account
+            </span>) : <span className="hidden sm:block"/>}
+          <div className="grid w-full grid-cols-3 items-center gap-2 sm:flex sm:w-auto sm:justify-end">
+            <Button type="button" variant="outline" size="lg" onClick={onClose} className="h-10 whitespace-nowrap rounded-lg border-border bg-card px-2.5 text-[13px] font-medium text-foreground hover:bg-muted sm:h-9 sm:px-4">
+              Close
+            </Button>
+            <Button type="button" variant="outline" size="lg" disabled={isSelf} onClick={() => onDelete?.(user)} title={isSelf ? "Active signed-in user" : "Delete user"} className="h-10 whitespace-nowrap rounded-lg border-border bg-card px-2.5 text-[13px] font-medium text-muted-foreground hover:border-[color-mix(in_srgb,var(--fy-rose)_35%,transparent)] hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)] disabled:pointer-events-none disabled:opacity-40 sm:h-9 sm:px-3.5">
+              <Trash2 className="size-3.5" strokeWidth={1.9}/>
+              Delete
+            </Button>
+            <button type="button" onClick={() => onEdit?.(user)} className="fy-primary fy-focus inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium shadow-[0_1px_2px_0_rgb(13_24_17/0.2)] transition-[filter,transform] active:translate-y-px sm:h-9 sm:px-4">
+              <Pencil className="size-3.5" strokeWidth={1.9}/>
+              Edit
+            </button>
+          </div>
+        </div>
+      </motion.div>
     </motion.div>);
 }
 
@@ -2119,7 +2831,7 @@ function Sidebar({ view, onGo, workspaceName, onLogout, navGroups = NAV_GROUPS }
 }
 
 function TabBar({ view, onGo, navItems = NAV }) {
-    const cell = (on) => `fy-focus-in relative flex h-[52px] w-full flex-col items-center justify-center gap-1 rounded-full text-[10.5px] font-semibold leading-none tracking-[-0.01em] transition-colors sm:h-14 sm:text-[12px] sm:tracking-normal ${on ? "text-[#f2f8f4]" : "text-muted-foreground hover:text-foreground"}`;
+    const cell = (on) => `fy-focus-in relative flex h-[52px] w-full flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] font-semibold leading-none tracking-[-0.01em] transition-colors sm:h-14 sm:gap-1 sm:text-[12px] sm:tracking-normal ${on ? "text-[#f2f8f4]" : "text-muted-foreground hover:text-foreground"}`;
     const pill = <motion.span layoutId="fy-tab-pill" className="fy-primary absolute inset-0 rounded-full" transition={{ type: "spring", bounce: 0, duration: 0.45 }}/>;
     const gridCls = navItems.length >= 5
         ? "max-w-[440px] sm:max-w-[520px] grid-cols-5"
@@ -2141,7 +2853,7 @@ function TabBar({ view, onGo, navItems = NAV }) {
                   <span className="relative">
                     <Icon className="h-[18px] w-[18px] sm:h-5 sm:w-5" strokeWidth={1.85}/>
                   </span>
-                  <span className="relative max-w-full truncate px-1">{n.label}</span>
+                  <span className="relative max-w-full truncate px-1 leading-[1.45]">{n.label}</span>
                 </button>
               </li>);
         })}
@@ -2184,10 +2896,11 @@ function Tray({ notes, pendingCount, onOpen, onClose, onViewAll, bellRef, viewAl
             </span>
           ) : null}
         </div>
-        <button type="button" onClick={onClose} aria-label="Close notifications" className="fy-focus grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+        <button type="button" onClick={onClose} aria-label="Close notifications" className="fy-focus grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)]">
           <X className="size-4" strokeWidth={1.8}/>
         </button>
       </div>
+      <PushAlertsControl />
       {notes.length > 0 ? (<ul className="fy-scroll max-h-[min(280px,45dvh)] min-w-0 divide-y divide-border/70 overflow-x-hidden overflow-y-auto overscroll-contain">
           {notes.map((n, i) => {
                 const actorName = n.actor?.name || "System";
@@ -2242,27 +2955,36 @@ const collectUsersByRole = (usersList, targetRole) => {
     return list;
 };
 
-const mailFor = (name, ws) => `${slug(name.split(" ")[0] ?? "noah")}@${slug(ws)}.app`;
+const mailFor = (name, ws) => `${slug((name || "").split(" ")[0] || "user")}@${slug(ws)}.app`;
 
-export default function FernlyDashboard({ accent: accentProp = "#1d7347", workspaceName = "CredFlow", userName = "Noah Castell", theme: themeProp = "light", className = "", currentUser = null, users: usersProp, pathname: pathnameProp, onNavigate, onUsersChange, onLogout, onThemeChange, }) {
+export default function FernlyDashboard({ accent: accentProp = "#1d7347", workspaceName = "CredFlow", userName = "Admin", theme: themeProp = "light", className = "", currentUser = null, users: usersProp, pathname: pathnameProp, onNavigate, onUsersChange, onCurrentUserUpdate, onSettingsMetaChange, onLogout, onThemeChange, }) {
     /* Props only set the starting look. Theme toggle still notifies parent. */
-    const defaultAdmin = useMemo(() => buildDefaultAdminUser(userName, workspaceName), [userName, workspaceName]);
-    const [internalUsers, setInternalUsers] = useState(() => [defaultAdmin]);
+    const fallbackUser = useMemo(() => ({
+        id: "workspace-user",
+        name: userName || "Admin",
+        email: mailFor(userName || "Admin", workspaceName),
+        role: "Admin",
+        empCode: "",
+        tint: "#f4c9b4",
+        state: "done",
+        task: "",
+    }), [userName, workspaceName]);
+    const [internalUsers, setInternalUsers] = useState(() => (currentUser ? [currentUser] : [fallbackUser]));
     const workspaceUsers = usersProp ?? internalUsers;
-    const updateWorkspaceUsers = (updater) => {
+    const updateWorkspaceUsers = useCallback((updater) => {
         if (onUsersChange) {
             onUsersChange(updater);
         }
         else {
             setInternalUsers(updater);
         }
-    };
+    }, [onUsersChange]);
     const activeUser = useMemo(() => {
         if (currentUser) {
             return workspaceUsers.find((u) => u.id === currentUser.id) ?? currentUser;
         }
-        return workspaceUsers[0] ?? defaultAdmin;
-    }, [currentUser, workspaceUsers, defaultAdmin]);
+        return workspaceUsers[0] ?? fallbackUser;
+    }, [currentUser, workspaceUsers, fallbackUser]);
 
     const [theme, setTheme] = useState(themeProp);
     const [profile, setProfile] = useState(() => ({
@@ -2270,7 +2992,7 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
         name: activeUser.name || userName,
         email: activeUser.email || mailFor(activeUser.name || userName, workspaceName),
         role: activeUser.role || "Admin",
-        empCode: activeUser.empCode || "EMP001",
+        empCode: activeUser.empCode || "",
         tint: activeUser.tint || "#f4c9b4",
     }));
     const seen = useRef({ themeProp, activeUser });
@@ -2310,29 +3032,20 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
     const [requestOpenTarget, setRequestOpenTarget] = useState(null);
     const nextRequestOpenKey = useRef(1);
     const [query, setQuery] = useState("");
-    const [adminSettings, setAdminSettings] = useState(() => loadAdminSettings());
-    const [initialWorkflowState] = useState(() => {
-        const loadedIncentives = loadIncentives(SEED_INCENTIVES, workspaceUsers);
-        const loadedNotes = loadNotifications();
-        const releaseResult = releaseDueScheduledIncentives(loadedIncentives);
-        if (releaseResult.releasedCount > 0) {
-            const nextNotes = [...releaseResult.notifications, ...loadedNotes];
-            saveIncentives(releaseResult.incentives);
-            saveNotifications(nextNotes);
-            return { incentives: releaseResult.incentives, notes: nextNotes };
-        }
-        return { incentives: loadedIncentives, notes: loadedNotes };
-    });
-    const [incentives, setIncentives] = useState(initialWorkflowState.incentives);
+    const [adminSettings, setAdminSettings] = useState(() => ({ ...DEFAULT_ADMIN_SETTINGS }));
+    const [incentives, setIncentives] = useState([]);
     const [dialog, setDialog] = useState(null);
     const [scheduledEditRecord, setScheduledEditRecord] = useState(null);
+    const [verifierEditRecord, setVerifierEditRecord] = useState(null);
     const [toasts, setToasts] = useState([]);
-    const [notes, setNotes] = useState(initialWorkflowState.notes);
+    const [notes, setNotes] = useState([]);
     const [tray, setTray] = useState(false);
     const [accountMenuOpen, setAccountMenuOpen] = useState(false);
     const nextToastId = useRef(1);
     const rootRef = useRef(null);
     const boardRef = useRef(null);
+    const incentiveListScrollRef = useRef({ boardTop: 0, windowTop: 0 });
+    const restoreIncentiveScrollRef = useRef(false);
     const bellRef = useRef(null);
     const accountRef = useRef(null);
     const accountButtonRef = useRef(null);
@@ -2379,11 +3092,8 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
         for (const u of workspaceUsers) {
             pushPerson(u.id, u.name, u.tint);
         }
-        for (const p of PEOPLE) {
-            pushPerson(p.id, p.id === ME ? me : p.name, p.id === ME ? profile.tint ?? p.tint : p.tint);
-        }
         return result;
-    }, [me, profile.tint, workspaceUsers]);
+    }, [workspaceUsers]);
     const sortUsersByName = (list) =>
         [...list].sort((a, b) =>
             a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
@@ -2411,7 +3121,10 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
     const navItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
     const routeEvaluation = useMemo(() => evaluateRouteAccess(activeUser, currentPathname), [activeUser, currentPathname]);
     const effectiveView = routeEvaluation.allowed ? routeEvaluation.route?.section ?? "dashboard" : null;
-    const activeIncentives = incentives.every((x) => Array.isArray(x.allocations)) ? incentives : SEED_INCENTIVES;
+    const activeIncentives = useMemo(
+        () => (incentives.every((x) => Array.isArray(x.allocations)) ? incentives : []),
+        [incentives]
+    );
     const visibleIncentives = useMemo(
         () => getIncentivesForUser(activeIncentives, activeUser),
         [activeIncentives, activeUser]
@@ -2428,13 +3141,77 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
         [activeIncentives, activeUser]
     );
 
-    useEffect(() => {
-        saveIncentives(activeIncentives);
-    }, [activeIncentives]);
+    const dismissToast = useCallback((id) => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, []);
+
+    const say = useCallback((input) => {
+        const id = nextToastId.current++;
+        const nextToast = normalizeToastPayload(input, id);
+        setToasts((prev) => [...prev.slice(-2), nextToast]);
+    }, []);
+
+    const fetchSnapshot = useCallback(async () => {
+        const [usersList, incentivesList, notificationsList, settingsData] = await Promise.all([
+            fetchWorkspaceUsers(isAdmin),
+            fetchIncentivesList(),
+            fetchNotificationsList(),
+            canManageSettings ? fetchWorkspaceSettings() : Promise.resolve(null),
+        ]);
+        return { usersList, incentivesList, notificationsList, settingsData };
+    }, [isAdmin, canManageSettings]);
+
+    const applyWorkspaceSnapshot = useCallback((snapshot) => {
+        updateWorkspaceUsers(snapshot.usersList);
+        setIncentives(snapshot.incentivesList);
+        setNotes(snapshot.notificationsList);
+        if (snapshot.settingsData) {
+            setAdminSettings({
+                verifierDispatchMode: snapshot.settingsData.verifierDispatchMode,
+                verifierDispatchDay: snapshot.settingsData.verifierDispatchDay,
+                verifierDispatchDate: snapshot.settingsData.verifierDispatchDate,
+            });
+            onSettingsMetaChange?.(snapshot.settingsData);
+        }
+    }, [updateWorkspaceUsers, onSettingsMetaChange]);
+
+    const refreshWorkspaceData = useCallback(async ({ silent = false } = {}) => {
+        try {
+            const snapshot = await fetchSnapshot();
+            applyWorkspaceSnapshot(snapshot);
+        }
+        catch (err) {
+            if (!silent && err?.status !== 401) {
+                say({
+                    variant: "error",
+                    title: "Backend sync failed",
+                    description: err?.message || "Unable to load workspace data from FastAPI.",
+                });
+            }
+        }
+    }, [fetchSnapshot, applyWorkspaceSnapshot, say]);
 
     useEffect(() => {
-        saveNotifications(notes);
-    }, [notes]);
+        let cancelled = false;
+        fetchSnapshot()
+            .then((snapshot) => {
+                if (cancelled)
+                    return;
+                applyWorkspaceSnapshot(snapshot);
+            })
+            .catch((err) => {
+                if (cancelled || err?.status === 401)
+                    return;
+                say({
+                    variant: "error",
+                    title: "Backend sync failed",
+                    description: err?.message || "Unable to load workspace data from FastAPI.",
+                });
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [fetchSnapshot, applyWorkspaceSnapshot, say]);
 
     const nextScheduledReleaseMs = useMemo(() => activeIncentives.reduce((earliest, item) => {
         if (item?.approval?.stage !== APPROVAL_STAGES.VERIFIER_SCHEDULED)
@@ -2446,44 +3223,95 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
     }, null), [activeIncentives]);
 
     useEffect(() => {
-        if (nextScheduledReleaseMs === null)
-            return undefined;
-        const flushDue = () => {
-            const result = releaseDueScheduledIncentives(activeIncentives);
-            if (result.releasedCount === 0)
-                return;
-            const nextNotes = [...result.notifications, ...notes];
-            setIncentives(result.incentives);
-            setNotes(nextNotes);
-            saveIncentives(result.incentives);
-            saveNotifications(nextNotes);
+        const onWake = () => {
+            if (document.visibilityState === "visible") {
+                refreshWorkspaceData({ silent: true });
+            }
         };
-        const timer = window.setInterval(flushDue, 60 * 1000);
-        const onWake = () => flushDue();
+        const timer = nextScheduledReleaseMs !== null
+            ? window.setInterval(() => refreshWorkspaceData({ silent: true }), 60 * 1000)
+            : null;
         window.addEventListener("focus", onWake);
         document.addEventListener("visibilitychange", onWake);
         return () => {
-            window.clearInterval(timer);
+            if (timer !== null)
+                window.clearInterval(timer);
             window.removeEventListener("focus", onWake);
             document.removeEventListener("visibilitychange", onWake);
         };
-    }, [nextScheduledReleaseMs, activeIncentives, notes]);
+    }, [nextScheduledReleaseMs, refreshWorkspaceData]);
 
-    const dismissToast = useCallback((id) => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, []);
+    const pendingAppBadgeCount = useMemo(
+        () => countPendingActionsForUser(activeIncentives, activeUser),
+        [activeIncentives, activeUser]
+    );
 
-    const say = useCallback((input) => {
-        const id = nextToastId.current++;
-        const nextToast = normalizeToastPayload(input, id);
-        setToasts((prev) => [...prev.slice(-2), nextToast]);
-    }, []);
+    const prevPendingBadgeRef = useRef(0);
+
+    useEffect(() => {
+        const prev = prevPendingBadgeRef.current;
+        prevPendingBadgeRef.current = pendingAppBadgeCount;
+        syncAppUnreadBadge(pendingAppBadgeCount, {
+            clearNotifications: prev > 0 && pendingAppBadgeCount === 0,
+        });
+        if (typeof document !== "undefined") {
+            document.title = "CredFlow";
+        }
+    }, [pendingAppBadgeCount]);
+
+    useEffect(() => {
+        if (typeof navigator === "undefined" || !("serviceWorker" in navigator))
+            return undefined;
+        const onSwMessage = (event) => {
+            const type = event.data?.type;
+            if (type === "CREDFLOW_PUSH_RECEIVED") {
+                refreshWorkspaceData({ silent: true });
+            }
+            else if (type === "CREDFLOW_NOTIFICATION_CLICK") {
+                refreshWorkspaceData({ silent: true });
+                const targetSection = canViewRequests ? APP_SECTIONS.REQUEST : APP_SECTIONS.INCENTIVE;
+                if (canAccessSection(activeUser.role, targetSection)) {
+                    setSelectedIncentiveId(null);
+                    navigateToPath(getPathForSection(targetSection, activeUser));
+                }
+            }
+        };
+        navigator.serviceWorker.addEventListener("message", onSwMessage);
+        return () => navigator.serviceWorker.removeEventListener("message", onSwMessage);
+    }, [activeUser, canViewRequests, navigateToPath, refreshWorkspaceData]);
 
     const scrollBoardTop = () => {
         boardRef.current?.scrollTo({ top: 0 });
         if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches)
             window.scrollTo({ top: 0 });
     };
+
+    useEffect(() => {
+        const handlePopState = (event) => {
+            if (!selectedIncentiveId || event.state?.[INCENTIVE_DETAIL_HISTORY_KEY])
+                return;
+            setSelectedIncentiveId(null);
+            restoreIncentiveScrollRef.current =
+                normalizePathname(window.location.pathname) ===
+                getPathForSection(APP_SECTIONS.INCENTIVE, activeUser);
+        };
+        window.addEventListener("popstate", handlePopState);
+        return () => window.removeEventListener("popstate", handlePopState);
+    }, [activeUser, selectedIncentiveId]);
+
+    useLayoutEffect(() => {
+        if (selectedIncentiveId || !restoreIncentiveScrollRef.current)
+            return;
+        restoreIncentiveScrollRef.current = false;
+        const { boardTop, windowTop } = incentiveListScrollRef.current;
+        const timer = window.setTimeout(() => {
+            window.requestAnimationFrame(() => {
+                boardRef.current?.scrollTo({ top: boardTop });
+                window.scrollTo({ top: windowTop });
+            });
+        }, 240);
+        return () => window.clearTimeout(timer);
+    }, [selectedIncentiveId]);
 
     const go = (sectionId) => {
         setTray(false);
@@ -2498,6 +3326,13 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
             navigateToPath(getDashboardRouteForUser(activeUser));
             scrollBoardTop();
             return;
+        }
+        if (selectedIncentiveId && window.history.state?.[INCENTIVE_DETAIL_HISTORY_KEY]) {
+            const historyState = { ...window.history.state };
+            delete historyState[INCENTIVE_DETAIL_HISTORY_KEY];
+            window.history.replaceState(historyState, "", window.location.href);
+            if (sectionId === APP_SECTIONS.INCENTIVE)
+                restoreIncentiveScrollRef.current = true;
         }
         const targetPath = getPathForSection(sectionId, activeUser);
         if (sectionId === APP_SECTIONS.INCENTIVE)
@@ -2514,12 +3349,36 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
     const openIncentiveDetail = (record, initialTab = "allocations") => {
         if (!canViewIncentives)
             return;
+        if (!selectedIncentiveId) {
+            const incentivePath = getPathForSection(APP_SECTIONS.INCENTIVE, activeUser);
+            const isIncentiveList = currentPathname === incentivePath;
+            incentiveListScrollRef.current = {
+                boardTop: isIncentiveList ? boardRef.current?.scrollTop ?? 0 : 0,
+                windowTop: isIncentiveList ? window.scrollY : 0,
+            };
+        }
         setSelectedIncentiveTab(initialTab);
         setSelectedIncentiveId(record.id);
         const incentivePath = getPathForSection(APP_SECTIONS.INCENTIVE, activeUser);
         if (currentPathname !== incentivePath)
             navigateToPath(incentivePath);
+        if (!window.history.state?.[INCENTIVE_DETAIL_HISTORY_KEY]) {
+            window.history.pushState(
+                { ...(window.history.state || {}), [INCENTIVE_DETAIL_HISTORY_KEY]: record.id },
+                "",
+                window.location.href
+            );
+        }
         scrollBoardTop();
+    };
+
+    const backToIncentiveList = () => {
+        if (window.history.state?.[INCENTIVE_DETAIL_HISTORY_KEY]) {
+            window.history.back();
+            return;
+        }
+        setSelectedIncentiveId(null);
+        restoreIncentiveScrollRef.current = true;
     };
 
     const openRequestFromDashboard = (record) => {
@@ -2536,7 +3395,7 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
         scrollBoardTop();
     };
 
-    const saveIncentive = (record) => {
+    const saveIncentive = async (record) => {
         if (!canCreateIncentive) {
             setDialog(null);
             say({
@@ -2546,91 +3405,104 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
             });
             return;
         }
-        const base = activeIncentives;
-        const requestNumber = base.reduce((max, item) => {
-            const number = Number(String(item.requestCode || "").replace(/\D/g, ""));
-            return Number.isFinite(number) ? Math.max(max, number) : max;
-        }, base.length) + 1;
-        const { item, notification } = buildSubmittedIncentive({
-            id: `i${Date.now()}-${base.length}`,
-            requestCode: `REQ-${String(requestNumber).padStart(4, "0")}`,
-            record,
-            creator: activeUser,
-            workspaceUsers,
-            dispatchMode: adminSettings.verifierDispatchMode,
-            dispatchDay: adminSettings.verifierDispatchDay,
-        });
-        const nextIncentives = [item, ...base];
-        const nextNotes = notification ? [notification, ...notes] : notes;
-        setIncentives(nextIncentives);
-        setNotes(nextNotes);
-        saveIncentives(nextIncentives);
-        saveNotifications(nextNotes);
-        setDialog(null);
-        const scheduledDateLabel = formatScheduledReleaseDate(item.approval?.scheduledFor);
-        say(item.approval?.stage === APPROVAL_STAGES.VERIFIER_SCHEDULED
-            ? {
-                variant: "info",
-                title: "Incentive scheduled",
-                description: scheduledDateLabel
-                    ? `Held and scheduled for Verifier on ${scheduledDateLabel}.`
-                    : "Held and scheduled for Verifier dispatch.",
-            }
-            : {
-                variant: "success",
-                title: "Incentive submitted",
-                description: "Sent to Verifier for review.",
+        try {
+            const created = await createIncentiveRecord(record);
+            setIncentives((prev) => [created, ...prev]);
+            const nextNotes = await fetchNotificationsList();
+            setNotes(nextNotes);
+            setDialog(null);
+            const scheduledDateLabel = formatScheduledReleaseDate(created.approval?.scheduledFor);
+            say(created.approval?.stage === APPROVAL_STAGES.VERIFIER_SCHEDULED
+                ? {
+                    variant: "info",
+                    title: "Incentive scheduled",
+                    description: scheduledDateLabel
+                        ? `Held and scheduled for Verifier on ${scheduledDateLabel}.`
+                        : "Saved as Scheduled. Long press to select and send immediately to Verifier.",
+                }
+                : {
+                    variant: "success",
+                    title: "Incentive submitted",
+                    description: "Sent to Verifier for review.",
+                });
+        }
+        catch (err) {
+            say({
+                variant: "error",
+                title: "Unable to save incentive",
+                description: err?.message || "Failed to save incentive to PostgreSQL.",
             });
+        }
     };
 
-    const applyIncentiveEdit = (record) => {
-        const updatedIncentives = activeIncentives.map((item) =>
-            item.id === record.id ? (() => {
-                const recipientUser = workspaceUsers.find(
-                    (user) =>
-                        (record.recipientId && user.id === record.recipientId) ||
-                        (user.role === "User" &&
-                            user.name?.trim().toLowerCase() === record.recipient?.trim().toLowerCase())
-                );
-                const partnerUser = workspaceUsers.find(
-                    (user) =>
-                        (record.partnerId && user.id === record.partnerId) ||
-                        (user.role === "Partner" &&
-                            user.name?.trim().toLowerCase() === record.partner?.trim().toLowerCase())
-                );
-                const nextItem = {
-                    ...item,
-                    ...record,
-                    recipientId: recipientUser?.id ?? record.recipientId ?? null,
-                    partnerId: partnerUser?.id ?? record.partnerId ?? null,
-                    updatedAt: new Date().toISOString(),
-                };
-                if (record.incentiveType !== DAILY_INT_TYPE) {
-                    delete nextItem.dailyIntMonth;
-                }
-                if (item.approval) {
-                    nextItem.approval = {
-                        ...item.approval,
-                        recipientTarget: {
-                            id: recipientUser?.id ?? record.recipientId ?? null,
-                            name: recipientUser?.name ?? record.recipient,
-                            empCode: recipientUser?.empCode ?? "",
-                        },
-                        partnerTarget: {
-                            id: partnerUser?.id ?? record.partnerId ?? null,
-                            name: partnerUser?.name ?? record.partner,
-                            empCode: partnerUser?.empCode ?? "",
-                        },
-                    };
-                }
-                return nextItem;
-            })() : item
-        );
-        setIncentives(updatedIncentives);
-        saveIncentives(updatedIncentives);
+    const applyIncentiveEdit = async (record) => {
+        const updated = await updateIncentiveRecord(record.id, record);
+        setIncentives((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        return updated;
     };
 
-    const saveScheduledIncentiveEdit = (record) => {
+    const dispatchScheduledNow = async (incentiveIds) => {
+        if (!canCreateIncentive || !Array.isArray(incentiveIds) || incentiveIds.length === 0)
+            return false;
+        try {
+            const updatedRows = await dispatchScheduledIncentivesNow(incentiveIds);
+            if (updatedRows.length > 0) {
+                const updatedMap = new Map(updatedRows.map((row) => [row.id, row]));
+                setIncentives((prev) => prev.map((item) => updatedMap.get(item.id) ?? item));
+                const nextNotes = await fetchNotificationsList();
+                setNotes(nextNotes);
+            }
+            say({
+                variant: "success",
+                title: "Sent to Verifier",
+                description: `${updatedRows.length} ${updatedRows.length === 1 ? "incentive was" : "incentives were"} sent immediately to Verifier.`,
+            });
+            return true;
+        }
+        catch (err) {
+            say({
+                variant: "error",
+                title: "Unable to send incentives",
+                description: err?.message || "Failed to dispatch selected scheduled incentives.",
+            });
+            return false;
+        }
+    };
+
+    const handleExportIncentives = async ({ reportType, incentiveIds }) => {
+        if (!canCreateIncentive || activeUser?.role !== "Admin")
+            return false;
+        try {
+            const { blob, filename } = await exportIncentivesReportApi({
+                reportType,
+                incentiveIds,
+            });
+            const objectUrl = window.URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = objectUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1500);
+            say({
+                variant: "success",
+                title: reportType === "pending_report" ? "Pending Report Ready" : "Incentive Report Ready",
+                description: `Downloaded ${filename}`,
+            });
+            return true;
+        }
+        catch (err) {
+            say({
+                variant: "error",
+                title: "Export failed",
+                description: err?.message || "Unable to generate Excel report.",
+            });
+            return false;
+        }
+    };
+
+    const saveScheduledIncentiveEdit = async (record) => {
         const existing = activeIncentives.find((item) => item.id === record.id);
         if (
             !canManageSettings ||
@@ -2645,16 +3517,57 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
             });
             return;
         }
-        applyIncentiveEdit(record);
-        setScheduledEditRecord(null);
+        try {
+            const updated = await applyIncentiveEdit(record);
+            setScheduledEditRecord(null);
+            const updatedScheduleLabel = formatScheduledReleaseDate(updated.approval?.scheduledFor);
+            say(updated.approval?.stage === APPROVAL_STAGES.VERIFIER_PENDING
+                ? {
+                    variant: "success",
+                    title: "Incentive sent to Verifier",
+                    description: "Disbursed date dispatch window arrived; forwarded to Verifier.",
+                }
+                : {
+                    variant: "success",
+                    title: "Scheduled request updated",
+                    description: updatedScheduleLabel
+                        ? `Updated and scheduled for Verifier on ${updatedScheduleLabel}.`
+                        : "The request details were updated cleanly.",
+                });
+        }
+        catch (err) {
+            say({
+                variant: "error",
+                title: "Unable to edit request",
+                description: err?.message || "Failed to update scheduled request.",
+            });
+        }
+    };
+
+    const saveVerifierIncentiveEdit = async (record, { allocations }) => {
+        if (activeUser?.role !== "Verifier") {
+            setVerifierEditRecord(null);
+            say({
+                variant: "error",
+                title: "Permission required",
+                description: "Only Verifier can edit allocations on verification requests.",
+            });
+            return;
+        }
+        const updated = await verifierUpdateIncentiveAllocations(record.id, {
+            allocations,
+            approve: false,
+        });
+        setIncentives((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setVerifierEditRecord(null);
         say({
             variant: "success",
-            title: "Scheduled request updated",
-            description: "The request details were updated without changing its Verifier dispatch schedule.",
+            title: "Allocations updated",
+            description: "Saved company allocation changes. Approve in Incentive Details to forward to Partner.",
         });
     };
 
-    const saveIncentiveEdit = (record) => {
+    const saveIncentiveEdit = async (record) => {
         const existing = activeIncentives.find((item) => item.id === record.id);
         if (!canEditIncentive || !existing || !isScheduledIncentive(existing)) {
             setDialog(null);
@@ -2667,61 +3580,89 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
             });
             return;
         }
-        applyIncentiveEdit(record);
-        setDialog(null);
-        say({
-            variant: "success",
-            title: "Scheduled incentive updated",
-            description: `${record.clientName || record.recipient || "Incentive"} details were updated.`,
-        });
-    };
-
-    const handleIncentiveDecision = (record, decision, note = "") => {
-        const result = applyIncentiveDecision({
-            record,
-            actor: activeUser,
-            decision,
-            note,
-        });
-        if (!result)
-            return;
-        const nextIncentives = activeIncentives.map((item) => item.id === record.id ? result.updatedRecord : item);
-        const remainingNotes = notes.filter(
-            (n) => !(n.incentiveId === record.id && n.targetRole === activeUser.role)
-        );
-        const nextNotes = [...result.notifications, ...remainingNotes];
-        setIncentives(nextIncentives);
-        setNotes(nextNotes);
-        saveIncentives(nextIncentives);
-        saveNotifications(nextNotes);
-        say(
-          result.nextStateLabel === "Paid"
-            ? {
-                variant: "success",
-                title: "Payout completed",
-                description: "Accounts confirmed the payout as Paid.",
-            }
-            : result.nextStateLabel.startsWith("Sent to ")
-              ? {
-                  variant: "success",
-                  title: "Request approved",
-                  description: `Approved and forwarded to ${result.nextStateLabel.slice("Sent to ".length)}.`,
-              }
-              : result.nextStateLabel.startsWith("Declined")
+        try {
+            const updated = await applyIncentiveEdit(record);
+            setDialog(null);
+            const updatedScheduleLabel = formatScheduledReleaseDate(updated.approval?.scheduledFor);
+            say(updated.approval?.stage === APPROVAL_STAGES.VERIFIER_PENDING
                 ? {
-                    variant: "warning",
-                    title: "Request declined",
-                    description: result.nextStateLabel,
+                    variant: "success",
+                    title: "Incentive sent to Verifier",
+                    description: `${record.clientName || record.recipient || "Incentive"} was forwarded to Verifier for review.`,
                 }
                 : {
-                    variant: "info",
-                    title: "Status updated",
-                    description: result.nextStateLabel,
-                }
-        );
+                    variant: "success",
+                    title: "Scheduled incentive updated",
+                    description: updatedScheduleLabel
+                        ? `${record.clientName || record.recipient || "Incentive"} scheduled for ${updatedScheduleLabel}.`
+                        : `${record.clientName || record.recipient || "Incentive"} details were updated.`,
+                });
+        }
+        catch (err) {
+            say({
+                variant: "error",
+                title: "Unable to edit incentive",
+                description: err?.message || "Failed to update scheduled incentive.",
+            });
+        }
     };
 
-    const saveUser = (record) => {
+    const handleIncentiveDecision = async (record, decision, note = "") => {
+        try {
+            const updatedRecord = await submitIncentiveDecision(record.id, decision, note);
+            setIncentives((prev) => prev.map((item) => (item.id === updatedRecord.id ? updatedRecord : item)));
+            const nextNotes = await fetchNotificationsList();
+            setNotes(nextNotes);
+            const approved = decision === "approved";
+            const stage = updatedRecord.approval?.stage;
+            const nextLabel =
+                approved && stage === APPROVAL_STAGES.PARTNER_PENDING
+                    ? "Sent to Partner"
+                    : approved && stage === APPROVAL_STAGES.MD_PENDING
+                      ? "Sent to MD"
+                      : approved && stage === APPROVAL_STAGES.ACCOUNTS_PENDING
+                        ? "Sent to Accounts"
+                        : approved && stage === APPROVAL_STAGES.ACCOUNTS_PAID
+                          ? "Paid"
+                          : !approved
+                            ? `Declined by ${activeUser.role}`
+                            : "Updated";
+            say(
+              nextLabel === "Paid"
+                ? {
+                    variant: "success",
+                    title: "Payout completed",
+                    description: "Accounts confirmed the payout as Paid.",
+                }
+                : nextLabel.startsWith("Sent to ")
+                  ? {
+                      variant: "success",
+                      title: "Request approved",
+                      description: `Approved and forwarded to ${nextLabel.slice("Sent to ".length)}.`,
+                  }
+                  : nextLabel.startsWith("Declined")
+                    ? {
+                        variant: "warning",
+                        title: "Request declined",
+                        description: nextLabel,
+                    }
+                    : {
+                        variant: "info",
+                        title: "Status updated",
+                        description: nextLabel,
+                    }
+            );
+        }
+        catch (err) {
+            say({
+                variant: "error",
+                title: "Unable to update status",
+                description: err?.message || "Failed to submit approval decision.",
+            });
+        }
+    };
+
+    const saveUser = async (record) => {
         if (!canManageUsers) {
             setDialog(null);
             say({
@@ -2731,48 +3672,49 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
             });
             return;
         }
-        if (dialog && typeof dialog === "object" && dialog.kind === "edit-user") {
-            const targetId = dialog.user.id;
-            updateWorkspaceUsers((list) => list.map((u) => (u.id === targetId
-                ? {
-                    ...u,
-                    name: record.name,
-                    empCode: record.empCode,
-                    email: record.email,
-                    role: record.role,
-                    password: record.password ? record.password : u.password,
+        try {
+            if (dialog && typeof dialog === "object" && dialog.kind === "edit-user") {
+                const targetId = dialog.user.id;
+                const updated = await updateWorkspaceUser(targetId, {
+                    ...record,
                     task: `${record.role} · ${record.empCode}`,
+                });
+                updateWorkspaceUsers((list) => list.map((u) => (u.id === targetId ? updated : u)));
+                if (targetId === activeUser.id) {
+                    onCurrentUserUpdate?.(updated);
                 }
-                : u)));
+                setDialog(null);
+                say({
+                    variant: "success",
+                    title: "User updated",
+                    description: `${updated.name} (${updated.role}) details were saved.`,
+                });
+                return;
+            }
+            const created = await createWorkspaceUser({
+                ...record,
+                tint: TINTS[workspaceUsers.length % TINTS.length],
+                state: "done",
+                task: `${record.role} · ${record.empCode}`,
+            });
+            updateWorkspaceUsers((u) => [created, ...u]);
             setDialog(null);
             say({
                 variant: "success",
-                title: "User updated",
-                description: `${record.name} (${record.role}) details were saved.`,
+                title: "User added",
+                description: `${created.name} has been added as ${created.role}.`,
             });
-            return;
         }
-        const user = {
-            id: `u${Date.now()}-${workspaceUsers.length}`,
-            name: record.name,
-            tint: TINTS[workspaceUsers.length % TINTS.length],
-            task: `${record.role} · ${record.empCode}`,
-            state: "done",
-            empCode: record.empCode,
-            email: record.email,
-            role: record.role,
-            password: record.password,
-        };
-        updateWorkspaceUsers((u) => [user, ...u]);
-        setDialog(null);
-        say({
-            variant: "success",
-            title: "User added",
-            description: `${record.name} has been added as ${record.role}.`,
-        });
+        catch (err) {
+            say({
+                variant: "error",
+                title: "Unable to save user",
+                description: err?.message || "Failed to save user to PostgreSQL.",
+            });
+        }
     };
 
-    const deleteUser = (user) => {
+    const deleteUser = async (user) => {
         if (!canManageUsers) {
             setDialog(null);
             say({
@@ -2791,16 +3733,27 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
             });
             return;
         }
-        updateWorkspaceUsers((list) => list.filter((u) => u.id !== user.id));
-        setDialog(null);
-        say({
-            variant: "info",
-            title: "User removed",
-            description: `${user.name} was removed from workspace users.`,
-        });
+        try {
+            await deleteWorkspaceUser(user.id);
+            updateWorkspaceUsers((list) => list.filter((u) => u.id !== user.id));
+            setDialog(null);
+            say({
+                variant: "info",
+                title: "User removed",
+                description: `${user.name} was removed from workspace users.`,
+            });
+        }
+        catch (err) {
+            setDialog(null);
+            say({
+                variant: "error",
+                title: "Unable to delete user",
+                description: err?.message || "Failed to remove user from PostgreSQL.",
+            });
+        }
     };
 
-    const deleteIncentive = (record) => {
+    const deleteIncentive = async (record) => {
         if (!canDeleteIncentive) {
             setDialog(null);
             say({
@@ -2810,38 +3763,66 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
             });
             return;
         }
-        setIncentives((list) => {
-            const base = list.every((x) => Array.isArray(x.allocations)) ? list : SEED_INCENTIVES;
-            return base.filter((item) => item.id !== record.id);
-        });
-        setNotes((prev) => prev.filter((n) => n.incentiveId !== record.id));
-        if (selectedIncentiveId === record.id)
-            setSelectedIncentiveId(null);
-        setDialog(null);
-        say({
-            variant: "info",
-            title: "Incentive removed",
-            description: `${record.clientName || record.recipient || "Incentive"} was deleted from payouts.`,
-        });
+        try {
+            await deleteIncentiveRecord(record.id);
+            setIncentives((list) => {
+                const base = list.every((x) => Array.isArray(x.allocations)) ? list : [];
+                return base.filter((item) => item.id !== record.id);
+            });
+            setNotes((prev) => prev.filter((n) => n.incentiveId !== record.id));
+            if (selectedIncentiveId === record.id)
+                setSelectedIncentiveId(null);
+            setDialog(null);
+            say({
+                variant: "info",
+                title: "Incentive removed",
+                description: `${record.clientName || record.recipient || "Incentive"} was deleted from payouts.`,
+            });
+        }
+        catch (err) {
+            setDialog(null);
+            say({
+                variant: "error",
+                title: "Unable to delete incentive",
+                description: err?.message || "Failed to delete incentive from PostgreSQL.",
+            });
+        }
     };
 
-    const handleUpdateAdminSettings = (patch) => {
+    const handleUpdateAdminSettings = async (patch) => {
         if (!canManageSettings)
             return;
         const nextSettings = {
+            workspaceName,
+            accent: accentProp,
+            userName: activeUser.name,
             ...adminSettings,
             ...patch,
         };
-        setAdminSettings(nextSettings);
-        saveAdminSettings(nextSettings);
-        const chosen = VERIFIER_DISPATCH_OPTIONS.find((opt) => opt.value === nextSettings.verifierDispatchMode);
-        say({
-            variant: "success",
-            title: "Settings updated",
-            description: chosen
-                ? `New incentives will dispatch to Verifier: ${chosen.label}.`
-                : "Verifier dispatch schedule updated.",
-        });
+        try {
+            const saved = await updateWorkspaceSettings(nextSettings);
+            setAdminSettings({
+                verifierDispatchMode: saved.verifierDispatchMode,
+                verifierDispatchDay: saved.verifierDispatchDay,
+                verifierDispatchDate: saved.verifierDispatchDate,
+            });
+            onSettingsMetaChange?.(saved);
+            const chosen = VERIFIER_DISPATCH_OPTIONS.find((opt) => opt.value === saved.verifierDispatchMode);
+            say({
+                variant: "success",
+                title: "Settings updated",
+                description: chosen
+                    ? `New incentives will dispatch to Verifier: ${chosen.label}.`
+                    : "Verifier dispatch schedule updated.",
+            });
+        }
+        catch (err) {
+            say({
+                variant: "error",
+                title: "Unable to update settings",
+                description: err?.message || "Failed to save settings to PostgreSQL.",
+            });
+        }
     };
 
     const handleThemeChange = (nextTheme) => {
@@ -2854,36 +3835,39 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
     return (<MotionConfig reducedMotion="user">
       <PortalContext.Provider value={rootRef}>
       <div ref={rootRef} className={`fy-root ${dark ? "fy-dark" : ""} w-full overflow-x-clip ${className}`} style={rootStyle}>
-        <div className="flex min-h-[100dvh] w-full gap-3 p-2 sm:gap-[14px] sm:p-[14px] lg:h-[100dvh] lg:min-h-0 lg:overflow-hidden">
+        <div className="flex min-h-[100dvh] w-full gap-3 p-1.5 min-[400px]:p-2 sm:gap-[14px] sm:p-[14px] lg:h-[100dvh] lg:min-h-0 lg:overflow-hidden">
           <Sidebar view={effectiveView} onGo={go} workspaceName={workspaceName} onLogout={onLogout} navGroups={navGroups}/>
 
           <div className="flex min-w-0 flex-1 flex-col gap-2.5 sm:gap-3 lg:min-h-0">
-            <motion.header initial={{ opacity: 0, y: -14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: E_OUT, delay: 0.08 }} className="relative z-30 flex items-center gap-1.5 rounded-[20px] bg-muted p-2 sm:gap-3 sm:rounded-[26px] sm:px-4 sm:py-2.5">
-              <span className="grid h-9 w-9 flex-none place-items-center sm:h-10 sm:w-10 lg:hidden" title={workspaceName}>
-                <CredFlowLogo className="size-7.5 sm:size-9"/>
-                <span className="sr-only">{workspaceName}</span>
+            <motion.header initial={{ opacity: 0, y: -14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: E_OUT, delay: 0.08 }} className="relative z-30 flex items-center gap-1 min-[400px]:gap-1.5 rounded-[18px] bg-muted p-1.5 min-[400px]:p-2 sm:gap-3 sm:rounded-[26px] sm:px-4 sm:py-2.5">
+              <span className="flex flex-none items-center gap-2 lg:hidden" title={workspaceName}>
+                <CredFlowLogo className="size-8 min-[400px]:size-9"/>
+                <span className="min-w-0 max-w-[72px] leading-none min-[400px]:max-w-[96px]">
+                  <span className="block truncate text-[11px] font-bold tracking-[-0.03em] text-foreground min-[400px]:text-[12px]">{workspaceName}</span>
+                  <span className="mt-1 hidden truncate text-[8px] font-medium text-[var(--fy-faint)] min-[400px]:block">Loan &amp; Incentive Portal</span>
+                </span>
               </span>
               <form role="search" className="relative min-w-0 flex-1 sm:max-w-[380px] 2xl:max-w-[440px]" onSubmit={(e) => e.preventDefault()}>
                 <label htmlFor="fy-search" className="sr-only">
                   Search projects, tasks and people
                 </label>
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-[16px] w-[16px] -translate-y-1/2 text-foreground sm:left-4 sm:h-5 sm:w-5" aria-hidden="true"/>
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-[15px] w-[15px] -translate-y-1/2 text-foreground min-[400px]:left-3 min-[400px]:h-[16px] min-[400px]:w-[16px] sm:left-4 sm:h-5 sm:w-5" aria-hidden="true"/>
                 <input ref={searchRef} id="fy-search" type="search" autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
             if (e.key === "Escape")
                 setQuery("");
-        }} placeholder={effectiveView === "incentive" ? "Search incentives" : effectiveView === "request" ? "Search requests" : effectiveView === "users" ? "Search users" : effectiveView === "settings" ? "Search settings" : effectiveView === "dashboard" ? "Search dashboard" : "Search"} className="h-9.5 w-full rounded-full border-0 bg-card pl-9 pr-3 text-[13.5px] text-foreground outline-none placeholder:text-[var(--fy-faint)] focus-visible:shadow-[0_0_0_3px_var(--muted),0_0_0_5px_var(--fy-600)] sm:h-11 sm:pl-11 sm:pr-4 sm:text-[15px] [&::-webkit-search-cancel-button]:hidden"/>
+        }} placeholder={effectiveView === "incentive" ? "Search incentives" : effectiveView === "request" ? "Search requests" : effectiveView === "users" ? "Search users" : effectiveView === "settings" ? "Search settings" : effectiveView === "dashboard" ? "Search dashboard" : "Search"} className="h-9 w-full rounded-full border-0 bg-card pl-8 pr-2.5 text-[13px] text-foreground outline-none placeholder:text-[var(--fy-faint)] focus-visible:shadow-[0_0_0_3px_var(--muted),0_0_0_5px_var(--fy-600)] min-[400px]:h-9.5 min-[400px]:pl-9 min-[400px]:pr-3 min-[400px]:text-[13.5px] sm:h-11 sm:pl-11 sm:pr-4 sm:text-[15px] [&::-webkit-search-cancel-button]:hidden"/>
               </form>
-              <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-                <motion.button type="button" whileHover={{ y: -2 }} onClick={() => handleThemeChange(dark ? "light" : "dark")} aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} className="fy-focus relative grid h-9.5 w-9.5 place-items-center overflow-hidden rounded-full bg-card sm:h-11 sm:w-11">
+              <div className="ml-auto flex shrink-0 items-center gap-1 min-[400px]:gap-1.5 sm:gap-2.5">
+                <motion.button type="button" whileHover={{ y: -2 }} onClick={() => handleThemeChange(dark ? "light" : "dark")} aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} className="fy-focus relative grid h-8.5 w-8.5 place-items-center overflow-hidden rounded-full bg-card min-[400px]:h-9.5 min-[400px]:w-9.5 sm:h-11 sm:w-11">
                   <AnimatePresence mode="wait" initial={false}>
                     <motion.span key={theme} initial={{ y: 8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -8, opacity: 0 }} transition={{ duration: 0.3, ease: E_OUT }}>
-                      {dark ? <Sun className="h-[17px] w-[17px] sm:h-5 sm:w-5" strokeWidth={1.8}/> : <Moon className="h-[17px] w-[17px] sm:h-5 sm:w-5" strokeWidth={1.8}/>}
+                      {dark ? <Sun className="h-[16px] w-[16px] min-[400px]:h-[17px] min-[400px]:w-[17px] sm:h-5 sm:w-5" strokeWidth={1.8}/> : <Moon className="h-[16px] w-[16px] min-[400px]:h-[17px] min-[400px]:w-[17px] sm:h-5 sm:w-5" strokeWidth={1.8}/>}
                     </motion.span>
                   </AnimatePresence>
                 </motion.button>
                 <div className="sm:relative">
-                  <motion.button ref={bellRef} type="button" whileHover={{ y: -1 }} whileTap={{ scale: 0.96 }} onClick={() => setTray((o) => !o)} aria-expanded={tray} aria-label={pendingCount > 0 ? `Notifications, ${pendingCount} pending approvals` : "Notifications"} className={`fy-focus relative grid h-9.5 w-9.5 place-items-center rounded-full border transition-[background-color,border-color,box-shadow] sm:h-11 sm:w-11 ${tray ? "border-[color-mix(in_srgb,var(--fy-600)_34%,var(--border))] bg-[var(--fy-soft)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--fy-soft)_65%,transparent)]" : "border-border/70 bg-card shadow-[0_1px_2px_rgb(19_26_21/0.05)] hover:border-[color-mix(in_srgb,var(--fy-600)_30%,var(--border))] hover:bg-[var(--fy-soft)]"}`}>
-                    <Bell className="h-[17px] w-[17px] text-foreground/80 sm:h-5 sm:w-5" strokeWidth={1.8}/>
+                  <motion.button ref={bellRef} type="button" whileHover={{ y: -1 }} whileTap={{ scale: 0.96 }} onClick={() => setTray((o) => !o)} aria-expanded={tray} aria-label={pendingCount > 0 ? `Notifications, ${pendingCount} pending approvals` : "Notifications"} className={`fy-focus relative grid h-8.5 w-8.5 place-items-center rounded-full border transition-[background-color,border-color,box-shadow] min-[400px]:h-9.5 min-[400px]:w-9.5 sm:h-11 sm:w-11 ${tray ? "border-[color-mix(in_srgb,var(--fy-600)_34%,var(--border))] bg-[var(--fy-soft)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--fy-soft)_65%,transparent)]" : "border-border/70 bg-card shadow-[0_1px_2px_rgb(19_26_21/0.05)] hover:border-[color-mix(in_srgb,var(--fy-600)_30%,var(--border))] hover:bg-[var(--fy-soft)]"}`}>
+                    <Bell className="h-[16px] w-[16px] text-foreground/80 min-[400px]:h-[17px] min-[400px]:w-[17px] sm:h-5 sm:w-5" strokeWidth={1.8}/>
                     <AnimatePresence>
                       {pendingCount > 0 ? (<motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }} transition={{ type: "spring", stiffness: 500, damping: 24 }} aria-hidden="true" className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-card bg-[var(--fy-rose)] px-1 text-[10px] font-bold leading-none text-white shadow-[0_2px_5px_rgb(0_0_0/0.2)]">
                         {pendingCount > 99 ? "99+" : pendingCount}
@@ -2894,16 +3878,30 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
                     {tray ? (<Tray notes={visibleNotes} pendingCount={pendingCount} bellRef={bellRef} viewAllLabel={canViewRequests ? "View All Requests" : canViewIncentives ? "View Incentives" : "Go to Dashboard"} onClose={() => setTray(false)} onViewAll={() => {
                     const updated = markNotificationsReadForUser(notes, activeUser);
                     setNotes(updated);
-                    saveNotifications(updated);
+                    markAllNotificationsReadApi().catch(() => {});
                     setTray(false);
                     go(canViewRequests ? APP_SECTIONS.REQUEST : canViewIncentives ? APP_SECTIONS.INCENTIVE : APP_SECTIONS.DASHBOARD);
-                }} onOpen={(n) => {
+                }} onOpen={async (n) => {
                     const updated = markNotificationsReadForUser(notes, activeUser, n.id);
                     setNotes(updated);
-                    saveNotifications(updated);
+                    markNotificationReadApi(n.id).catch(() => {});
                     setTray(false);
+
+                    let target = n.incentiveId
+                        ? activeIncentives.find((item) => item.id === n.incentiveId) ?? null
+                        : null;
+
+                    if (n.incentiveId && !target) {
+                        try {
+                            const snapshot = await fetchSnapshot();
+                            applyWorkspaceSnapshot(snapshot);
+                            target = snapshot.incentivesList.find((item) => item.id === n.incentiveId) ?? null;
+                        } catch {
+                            target = null;
+                        }
+                    }
+
                     if (isAccounts && canViewIncentives && n.incentiveId) {
-                        const target = visibleIncentives.find((x) => x.id === n.incentiveId);
                         if (target) {
                             setRequestOpenTarget(null);
                             openIncentiveDetail(target, "allocations");
@@ -2913,23 +3911,22 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
                         return;
                     }
                     if (!isAdmin && canViewRequests && n.incentiveId) {
-                        openRequestFromDashboard({ id: n.incentiveId });
-                        return;
-                    }
-                    if (canViewIncentives && n.openDetail && n.incentiveId) {
-                        const target = visibleIncentives.find((x) => x.id === n.incentiveId);
                         if (target) {
-                            openIncentiveDetail(target, n.initialTab || "status");
+                            openRequestFromDashboard(target);
                             return;
                         }
+                    }
+                    if (canViewIncentives && n.openDetail && n.incentiveId && target) {
+                        openIncentiveDetail(target, n.initialTab || "status");
+                        return;
                     }
                     go(canViewRequests ? APP_SECTIONS.REQUEST : canViewIncentives ? APP_SECTIONS.INCENTIVE : APP_SECTIONS.DASHBOARD);
                 }}/>) : null}
                   </AnimatePresence>
                 </div>
-                <div ref={accountRef} className="relative flex items-center gap-2.5 rounded-full py-0.5 pl-0.5 pr-0.5 md:gap-2.5 lg:gap-3 lg:pr-1">
-                  <button ref={accountButtonRef} type="button" aria-haspopup="dialog" aria-expanded={accountMenuOpen} aria-label={`${me}, ${profile.role} account options`} onClick={() => setAccountMenuOpen((open) => !open)} className="fy-focus grid size-9.5 flex-none place-items-center rounded-full sm:size-10">
-                    <Avatar name={me} tint={profile.tint ?? "#f4c9b4"} size={38}/>
+                <div ref={accountRef} className="relative flex items-center gap-2 rounded-full py-0.5 pl-0.5 pr-0.5 md:gap-2.5 lg:gap-3 lg:pr-1">
+                  <button ref={accountButtonRef} type="button" aria-haspopup="dialog" aria-expanded={accountMenuOpen} aria-label={`${me}, ${profile.role} account options`} onClick={() => setAccountMenuOpen((open) => !open)} className="fy-focus grid size-8.5 flex-none place-items-center rounded-full min-[400px]:size-9.5 sm:size-10">
+                    <Avatar name={me} tint={profile.tint ?? "#f4c9b4"} size={36}/>
                   </button>
                   <div className="hidden md:grid md:justify-items-start lg:justify-items-center md:gap-0.5 lg:gap-1">
                     <span className="max-w-[140px] truncate text-center text-[13.5px] font-medium leading-tight lg:max-w-[180px] lg:text-[14.5px] 2xl:text-[15px]">{me}</span>
@@ -2954,14 +3951,14 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
 
             <motion.main ref={(el) => {
             boardRef.current = el;
-        }} layoutScroll aria-labelledby={effectiveView ? `fy-h-${effectiveView}` : undefined} className="fy-scroll min-w-0 flex-1 rounded-[22px] bg-muted px-2.5 pb-28 pt-4 sm:rounded-[26px] sm:px-5 sm:pt-5 lg:min-h-0 lg:overflow-y-auto lg:pb-[18px] 2xl:px-[22px] 2xl:pb-[22px]">
+        }} layoutScroll aria-labelledby={effectiveView ? `fy-h-${effectiveView}` : undefined} className="fy-scroll min-w-0 flex-1 rounded-[22px] bg-muted px-2.5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-4 sm:rounded-[26px] sm:px-5 sm:pt-5 lg:min-h-0 lg:overflow-y-auto lg:pb-[18px] 2xl:px-[22px] 2xl:pb-[22px]">
               <ProtectedRoute user={activeUser} pathname={currentPathname} onGoSection={go}>
                 <AnimatePresence mode="wait">
-                  <motion.div key={effectiveView === "incentive" && selectedIncentive && !isAccounts ? `incentive-detail-${selectedIncentive.id}` : `${activeUser.role}-${effectiveView}`} variants={viewV} initial="hidden" animate="show" exit="exit" className="lg:flex lg:min-h-full lg:flex-col">
-                    {effectiveView === "dashboard" ? (<RoleDashboardView q={q} incentives={activeIncentives} workspaceUsers={workspaceUsers} currentUser={activeUser} onGo={go} onDialog={setDialog} onOpenIncentive={(record) => openIncentiveDetail(record, "allocations")} onOpenRequest={openRequestFromDashboard}/>) : effectiveView === "incentive" && canViewIncentives ? (selectedIncentive && !isAccounts ? (<IncentiveDetailView key={`incentive-detail-${selectedIncentive.id}`} record={selectedIncentive} workspaceUsers={workspaceUsers} currentUser={activeUser} initialTab={selectedIncentiveTab} onBack={() => setSelectedIncentiveId(null)} onExportSuccess={say} onDecision={handleIncentiveDecision}/>) : (<>
-                          <IncentiveView q={q} incentives={visibleIncentives} viewerRole={activeUser.role} canCreate={canCreateIncentive} canEdit={canEditIncentive} canDelete={canDeleteIncentive} onDialog={setDialog} onView={openIncentiveDetail} onEdit={(record) => setDialog({ kind: "edit-incentive", record })} onDelete={(record) => setDialog({ kind: "delete-incentive", record })}/>
+                  <motion.div key={effectiveView === "incentive" && selectedIncentive && !isAccounts ? `incentive-detail-${selectedIncentive.id}` : `${activeUser.role}-${effectiveView}`} variants={viewV} initial="hidden" animate="show" exit="exit" className="mx-auto w-full max-w-[1680px] lg:flex lg:min-h-full lg:flex-col">
+                    {effectiveView === "dashboard" ? (<RoleDashboardView q={q} incentives={activeIncentives} workspaceUsers={workspaceUsers} currentUser={activeUser} onGo={go} onDialog={setDialog} onOpenIncentive={(record) => openIncentiveDetail(record, "allocations")} onOpenRequest={openRequestFromDashboard}/>) : effectiveView === "incentive" && canViewIncentives ? (selectedIncentive && !isAccounts ? (<IncentiveDetailView key={`incentive-detail-${selectedIncentive.id}`} record={selectedIncentive} workspaceUsers={workspaceUsers} currentUser={activeUser} initialTab={selectedIncentiveTab} onBack={backToIncentiveList} onDecision={handleIncentiveDecision}/>) : (<>
+                          <IncentiveView q={q} incentives={visibleIncentives} viewerRole={activeUser.role} canCreate={canCreateIncentive} canEdit={canEditIncentive} canDelete={canDeleteIncentive} onDialog={setDialog} onView={openIncentiveDetail} onEdit={(record) => setDialog({ kind: "edit-incentive", record })} onDelete={(record) => setDialog({ kind: "delete-incentive", record })} onDispatchNow={dispatchScheduledNow} onExport={handleExportIncentives} accent={accentProp} dark={dark}/>
                           {isAccounts ? (<IncentiveRequestDetailsModal record={selectedIncentive} currentUser={activeUser} workspaceUsers={workspaceUsers} onClose={() => setSelectedIncentiveId(null)} onDecision={handleIncentiveDecision}/>) : null}
-                        </>)) : effectiveView === "request" && canViewRequests ? (<MyRequestsView q={q} incentives={activeIncentives} currentUser={activeUser} workspaceUsers={workspaceUsers} requestOpenTarget={requestOpenTarget} onEditScheduled={canManageSettings ? setScheduledEditRecord : undefined} onDecision={handleIncentiveDecision}/>) : effectiveView === "users" && canManageUsers ? (<UsersView q={q} users={workspaceUsers} currentUserId={activeUser.id} onDialog={setDialog} onEdit={(user) => setDialog({ kind: "edit-user", user })} onDelete={(user) => setDialog({ kind: "delete-user", user })}/>) : effectiveView === "settings" && canManageSettings ? (<AdminSettingsView workspaceName={workspaceName} settings={adminSettings} onUpdateSettings={handleUpdateAdminSettings}/>) : null}
+                        </>)) : effectiveView === "request" && canViewRequests ? (<MyRequestsView q={q} incentives={activeIncentives} currentUser={activeUser} workspaceUsers={workspaceUsers} requestOpenTarget={requestOpenTarget} onEditScheduled={canManageSettings ? setScheduledEditRecord : undefined} onEditVerifier={activeUser?.role === "Verifier" ? setVerifierEditRecord : undefined} onDecision={handleIncentiveDecision}/>) : effectiveView === "users" && canManageUsers ? (<UsersView q={q} users={workspaceUsers} currentUserId={activeUser.id} onDialog={setDialog} onView={(user) => setDialog({ kind: "view-user", user })} onEdit={(user) => setDialog({ kind: "edit-user", user })} onDelete={(user) => setDialog({ kind: "delete-user", user })}/>) : effectiveView === "settings" && canManageSettings ? (<AdminSettingsView workspaceName={workspaceName} settings={adminSettings} onUpdateSettings={handleUpdateAdminSettings}/>) : null}
                   </motion.div>
                 </AnimatePresence>
               </ProtectedRoute>
@@ -2972,7 +3969,14 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
         <TabBar view={effectiveView} onGo={go} navItems={navItems}/>
 
         <AnimatePresence>
-          {scheduledEditRecord && canManageSettings ? (
+          {verifierEditRecord && activeUser?.role === "Verifier" ? (
+            <VerifierEditDialog
+              key={`verifier-edit-${verifierEditRecord.id}`}
+              record={verifierEditRecord}
+              onClose={() => setVerifierEditRecord(null)}
+              onSave={saveVerifierIncentiveEdit}
+            />
+          ) : scheduledEditRecord && canManageSettings ? (
             <IncentiveRecordDialog
               key={`edit-scheduled-${scheduledEditRecord.id}`}
               today={today}
@@ -2983,7 +3987,7 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
               onClose={() => setScheduledEditRecord(null)}
               onSave={saveScheduledIncentiveEdit}
             />
-          ) : dialog === "incentive" && canCreateIncentive ? (<IncentiveRecordDialog key="incentive" today={today} people={people} recipients={recipientUsers} partners={partners} dispatchMode={adminSettings.verifierDispatchMode} dispatchDay={adminSettings.verifierDispatchDay} onClose={() => setDialog(null)} onSave={saveIncentive}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-incentive" && canEditIncentive && isScheduledIncentive(dialog.record) ? (<IncentiveRecordDialog key={`edit-incentive-${dialog.record.id}`} today={today} people={people} recipients={recipientUsers} partners={partners} initialRecord={dialog.record} onClose={() => setDialog(null)} onSave={saveIncentiveEdit}/>) : dialog === "user" && canManageUsers ? (<AddUserDialog key="user" existingUsers={workspaceUsers} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-user" && canManageUsers ? (<AddUserDialog key={`edit-user-${dialog.user.id}`} existingUsers={workspaceUsers} initialUser={dialog.user} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-user" && canManageUsers ? (<ConfirmDeleteDialog key={`delete-user-${dialog.user.id}`} title="Delete User" subject={dialog.user.name} detail="from workspace users?" onClose={() => setDialog(null)} onConfirm={() => deleteUser(dialog.user)}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-incentive" && canDeleteIncentive ? (<ConfirmDeleteDialog key={`delete-incentive-${dialog.record.id}`} title="Delete Incentive" subject={dialog.record.clientName || dialog.record.recipient || "this record"} detail="from incentive payouts?" onClose={() => setDialog(null)} onConfirm={() => deleteIncentive(dialog.record)}/>) : null}
+          ) : dialog === "incentive" && canCreateIncentive ? (<IncentiveRecordDialog key="incentive" today={today} people={people} recipients={recipientUsers} partners={partners} dispatchMode={adminSettings.verifierDispatchMode} dispatchDay={adminSettings.verifierDispatchDay} onClose={() => setDialog(null)} onSave={saveIncentive}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-incentive" && canEditIncentive && isScheduledIncentive(dialog.record) ? (<IncentiveRecordDialog key={`edit-incentive-${dialog.record.id}`} today={today} people={people} recipients={recipientUsers} partners={partners} initialRecord={dialog.record} onClose={() => setDialog(null)} onSave={saveIncentiveEdit}/>) : dialog === "user" && canManageUsers ? (<AddUserDialog key="user" existingUsers={workspaceUsers} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "view-user" && canManageUsers ? (<UserDetailsDialog key={`view-user-${dialog.user.id}`} user={dialog.user} currentUserId={activeUser.id} incentives={activeIncentives} onClose={() => setDialog(null)} onEdit={(user) => setDialog({ kind: "edit-user", user })} onDelete={(user) => setDialog({ kind: "delete-user", user })}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-user" && canManageUsers ? (<AddUserDialog key={`edit-user-${dialog.user.id}`} existingUsers={workspaceUsers} initialUser={dialog.user} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-user" && canManageUsers ? (<ConfirmDeleteDialog key={`delete-user-${dialog.user.id}`} title="Delete User" subject={dialog.user.name} detail="from workspace users?" onClose={() => setDialog(null)} onConfirm={() => deleteUser(dialog.user)}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-incentive" && canDeleteIncentive ? (<ConfirmDeleteDialog key={`delete-incentive-${dialog.record.id}`} title="Delete Incentive" subject={dialog.record.clientName || dialog.record.recipient || "this record"} detail="from incentive payouts?" onClose={() => setDialog(null)} onConfirm={() => deleteIncentive(dialog.record)}/>) : null}
         </AnimatePresence>
 
         <Toaster toasts={toasts} onDismiss={dismissToast}/>

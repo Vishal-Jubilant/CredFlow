@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 const TABLE_PAGE_SIZE = 10;
 
 function Table({ className, containerClassName, stable = false, ...props }) {
-    return (<div data-slot="table-container" className={cn("fy-scroll relative w-full overflow-x-auto", stable && "md:min-h-[609px] flex-1", containerClassName)}>
+    return (<div data-slot="table-container" className={cn("fy-scroll relative w-full overflow-x-auto", stable && "sm:min-h-[609px] flex-1", containerClassName)}>
         <table data-slot="table" className={cn("w-full caption-bottom border-collapse text-sm", stable && "[&_tbody_tr:not([data-empty])]:h-14 [&_tbody_tr:not([data-empty])_td]:py-2.5", className)} {...props} />
     </div>);
 }
@@ -26,11 +26,11 @@ function TableRow({ className, ...props }) {
 }
 
 function TableHead({ className, ...props }) {
-    return (<th data-slot="table-head" className={cn("h-12 px-5 text-left align-middle text-[12.5px] font-medium tracking-[0.01em] whitespace-nowrap text-muted-foreground [&:has([role=checkbox])]:pr-0", className)} {...props} />);
+    return (<th data-slot="table-head" className={cn("h-12 px-3.5 lg:px-5 text-left align-middle text-[12.5px] font-medium tracking-[0.01em] whitespace-nowrap text-muted-foreground [&:has([role=checkbox])]:pr-0", className)} {...props} />);
 }
 
 function TableCell({ className, ...props }) {
-    return (<td data-slot="table-cell" className={cn("px-5 py-4 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0", className)} {...props} />);
+    return (<td data-slot="table-cell" className={cn("px-3.5 py-3.5 lg:px-5 lg:py-4 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0", className)} {...props} />);
 }
 
 function TableCaption({ className, ...props }) {

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python
 """
 CredFlow Unified Project Launcher (start.py)
 
@@ -6,13 +6,14 @@ Steps:
   Step 1  : Check virtual environment (backend/.venv); create and activate it if missing.
   Step 1b : Verify and install all backend (Python) and frontend (Node/npm) packages.
   Step 2  : Check database connectivity, auto-create database/tables if missing, and seed defaults.
-  Step 3  : Start FastAPI backend (port 8000) and Vite frontend (port 3000) together.
+  Step 3  : Start FastAPI backend (port 3501) and Vite frontend (port 3500) together.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import datetime as dt
 import importlib.metadata
 import os
 import re
@@ -36,9 +37,17 @@ IS_WINDOWS = os.name == "nt"
 VENV_BIN = VENV_DIR / ("Scripts" if IS_WINDOWS else "bin")
 VENV_PYTHON = VENV_BIN / ("python.exe" if IS_WINDOWS else "python")
 
-BACKEND_HOST = "127.0.0.1"
-BACKEND_PORT = 8000
-FRONTEND_PORT = 3000
+BACKEND_HOST = "0.0.0.0"
+BACKEND_PORT = 3501
+FRONTEND_PORT = 3500
+CERT_DIR = BACKEND_DIR / "certs"
+CA_CERT_FILE = CERT_DIR / "credflow-ca.crt"
+CA_PEM_FILE = CERT_DIR / "credflow-ca.pem"
+CA_KEY_FILE = CERT_DIR / "credflow-ca.key"
+SERVER_CERT_FILE = CERT_DIR / "credflow-server.crt"
+SERVER_CERT_PEM_FILE = CERT_DIR / "credflow-server.pem"
+SERVER_KEY_FILE = CERT_DIR / "credflow-server.key"
+SERVER_KEY_PEM_FILE = CERT_DIR / "credflow-server-key.pem"
 
 IN_VENV_GUARD = "CREDFLOW_BOOTSTRAPPED_VENV"
 
@@ -117,7 +126,13 @@ def step1_ensure_venv() -> None:
         info(f"Activating virtual environment interpreter: {VENV_PYTHON}")
         env = os.environ.copy()
         env[IN_VENV_GUARD] = "1"
-        result = subprocess.run([str(VENV_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]], env=env)
+        try:
+            result = subprocess.run(
+                [str(VENV_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]],
+                env=env,
+            )
+        except KeyboardInterrupt:
+            raise SystemExit(130)
         raise SystemExit(result.returncode)
 
     info(f"Running inside virtual environment ({sys.executable}).")
@@ -229,7 +244,7 @@ def _ensure_env_file() -> None:
         "SECRET_KEY=change-this-in-production\n"
         "ACCESS_TOKEN_EXPIRE_MINUTES=1440\n"
         "DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/credflow\n"
-        "CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000\n",
+        "CORS_ORIGINS=https://localhost:3500,https://127.0.0.1:3500\n",
         encoding="utf-8",
     )
 
@@ -359,6 +374,190 @@ def _is_port_in_use(host: str, port: int) -> bool:
         return sock.connect_ex((host, port)) == 0
 
 
+def _get_lan_ips() -> list[str]:
+    ips: set[str] = set()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            ips.add(sock.getsockname()[0])
+    except Exception:
+        pass
+
+    try:
+        for _family, _type, _proto, _canonname, sockaddr in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            if sockaddr and sockaddr[0]:
+                ips.add(sockaddr[0])
+    except Exception:
+        pass
+
+    return sorted(ip for ip in ips if ip and not ip.startswith("127."))
+
+
+def _get_lan_ip() -> str | None:
+    ips = _get_lan_ips()
+    return ips[0] if ips else None
+
+
+def _ensure_https_certificates(lan_ip: str | None) -> tuple[Path, Path]:
+    CERT_DIR.mkdir(parents=True, exist_ok=True)
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    now = dt.datetime.now(dt.timezone.utc)
+
+    ca_valid = False
+    if CA_CERT_FILE.exists() and CA_KEY_FILE.exists():
+        try:
+            ca_cert = x509.load_pem_x509_certificate(CA_CERT_FILE.read_bytes())
+            ca_key = serialization.load_pem_private_key(CA_KEY_FILE.read_bytes(), password=None)
+            ca_valid = ca_cert.not_valid_after_utc > now and ca_cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+        except (ValueError, x509.ExtensionNotFound, TypeError):
+            ca_valid = False
+
+    if ca_valid:
+        CA_PEM_FILE.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
+
+    if not ca_valid:
+        ca_key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
+        ca_name = x509.Name([
+            x509.NameAttribute(NameOID.COMMON_NAME, "CredFlow Local Development CA"),
+        ])
+        ca_cert = (
+            x509.CertificateBuilder()
+            .subject_name(ca_name)
+            .issuer_name(ca_name)
+            .public_key(ca_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - dt.timedelta(minutes=5))
+            .not_valid_after(now + dt.timedelta(days=3650))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    key_encipherment=False,
+                    key_cert_sign=True,
+                    crl_sign=True,
+                    content_commitment=False,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    encipher_only=None,
+                    decipher_only=None,
+                ),
+                critical=True,
+            )
+            .sign(ca_key, hashes.SHA256())
+        )
+        CA_CERT_FILE.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
+        CA_PEM_FILE.write_bytes(ca_cert.public_bytes(serialization.Encoding.PEM))
+        CA_KEY_FILE.write_bytes(ca_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        ))
+
+    import ipaddress
+
+    server_valid = False
+    if SERVER_CERT_PEM_FILE.exists() and SERVER_KEY_PEM_FILE.exists():
+        try:
+            existing_cert = x509.load_pem_x509_certificate(SERVER_CERT_PEM_FILE.read_bytes())
+            existing_key = serialization.load_pem_private_key(SERVER_KEY_PEM_FILE.read_bytes(), password=None)
+            cert_sans = existing_cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            san_dns = set(cert_sans.get_values_for_type(x509.DNSName))
+            san_ips = {str(value) for value in cert_sans.get_values_for_type(x509.IPAddress)}
+            expected_ips = {"127.0.0.1", *_get_lan_ips()}
+            cert_public_key = existing_cert.public_key()
+            key_public_key = existing_key.public_key()
+            server_valid = (
+                existing_cert.not_valid_after_utc > now
+                and existing_cert.issuer == ca_cert.subject
+                and "localhost" in san_dns
+                and expected_ips.issubset(san_ips)
+                and cert_public_key.public_numbers() == key_public_key.public_numbers()
+            )
+        except (ValueError, x509.ExtensionNotFound, AttributeError, TypeError):
+            server_valid = False
+
+    if server_valid:
+        if IS_WINDOWS:
+            subprocess.run(
+                ["certutil.exe", "-user", "-addstore", "-f", "Root", str(CA_PEM_FILE)],
+                capture_output=True,
+                text=True,
+            )
+        return SERVER_CERT_PEM_FILE, SERVER_KEY_PEM_FILE
+
+    server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    server_name = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, lan_ip or "localhost"),
+    ])
+
+    ip_addresses = [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+    for local_ip in _get_lan_ips():
+        ip_addresses.append(x509.IPAddress(ipaddress.ip_address(local_ip)))
+
+    server_cert = (
+        x509.CertificateBuilder()
+        .subject_name(server_name)
+        .issuer_name(ca_cert.subject)
+        .public_key(server_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(days=825))
+        .add_extension(x509.SubjectAlternativeName([
+            x509.DNSName("localhost"),
+            *ip_addresses,
+        ]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+
+    server_cert_pem = server_cert.public_bytes(serialization.Encoding.PEM)
+    server_key_pem = server_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    )
+    SERVER_CERT_FILE.write_bytes(server_cert_pem)
+    SERVER_CERT_PEM_FILE.write_bytes(server_cert_pem)
+    SERVER_KEY_FILE.write_bytes(server_key_pem)
+    SERVER_KEY_PEM_FILE.write_bytes(server_key_pem)
+
+    if IS_WINDOWS:
+        subprocess.run(
+            ["certutil.exe", "-user", "-addstore", "-f", "Root", str(CA_PEM_FILE)],
+            capture_output=True,
+            text=True,
+        )
+
+    return SERVER_CERT_PEM_FILE, SERVER_KEY_PEM_FILE
+
+
+def step1c_check_https_certificates() -> tuple[Path, Path]:
+    banner("STEP 1c", "Checking HTTPS certificate and PEM files...")
+    lan_ip = _get_lan_ip()
+    lan_ips = _get_lan_ips()
+    cert_file, key_file = _ensure_https_certificates(lan_ip)
+
+    for label, path in (
+        ("CA PEM", CA_PEM_FILE),
+        ("Server PEM", cert_file),
+        ("Private key PEM", key_file),
+    ):
+        if path.exists() and path.stat().st_size > 0:
+            info(f"{label} ready: {path}")
+        else:
+            fail(f"Missing or empty HTTPS PEM file: {path}")
+
+    if lan_ips:
+        info(f"LAN certificate SAN IP(s): {', '.join(lan_ips)}")
+    return cert_file, key_file
+
+
 def _stream_output(proc: subprocess.Popen, label: str) -> None:
     if proc.stdout is None:
         return
@@ -394,7 +593,7 @@ def _terminate_process_tree(proc: subprocess.Popen, label: str) -> None:
 def step3_start_services(reload_backend: bool = True) -> None:
     banner("STEP 3", "Starting backend and frontend servers...")
 
-    if _is_port_in_use(BACKEND_HOST, BACKEND_PORT):
+    if _is_port_in_use("127.0.0.1", BACKEND_PORT):
         fail(f"Port {BACKEND_PORT} is already in use. Stop the existing process and retry.")
     if _is_port_in_use("127.0.0.1", FRONTEND_PORT):
         fail(f"Port {FRONTEND_PORT} is already in use. Stop the existing process and retry.")
@@ -402,6 +601,10 @@ def step3_start_services(reload_backend: bool = True) -> None:
     npm_cmd = _resolve_npm_cmd()
     if not npm_cmd:
         fail("npm command not found.")
+
+    lan_ip = _get_lan_ip()
+    lan_ips = _get_lan_ips()
+    server_cert_file, server_key_file = _ensure_https_certificates(lan_ip)
 
     backend_cmd = [
         str(VENV_PYTHON),
@@ -412,14 +615,26 @@ def step3_start_services(reload_backend: bool = True) -> None:
         BACKEND_HOST,
         "--port",
         str(BACKEND_PORT),
+        "--ssl-certfile",
+        str(server_cert_file),
+        "--ssl-keyfile",
+        str(server_key_file),
     ]
     if reload_backend:
         backend_cmd.append("--reload")
 
     frontend_cmd = [npm_cmd, "run", "dev"]
 
+    cors_origins = [
+        "https://localhost:3500",
+        "https://127.0.0.1:3500",
+    ]
+    for local_ip in lan_ips:
+        cors_origins.append(f"https://{local_ip}:3500")
+
     backend_env = os.environ.copy()
     backend_env["PYTHONUNBUFFERED"] = "1"
+    backend_env["CORS_ORIGINS"] = ",".join(cors_origins)
 
     popen_kwargs: dict = {
         "stdout": subprocess.PIPE,
@@ -434,7 +649,9 @@ def step3_start_services(reload_backend: bool = True) -> None:
     else:
         popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
 
-    info(f"Starting Backend  -> http://{BACKEND_HOST}:{BACKEND_PORT} (Docs: /docs)")
+    info(f"Starting Backend  -> https://127.0.0.1:{BACKEND_PORT} (Docs: /docs)")
+    for local_ip in lan_ips:
+        info(f"Backend LAN URL   -> https://{local_ip}:{BACKEND_PORT}")
     backend_proc = subprocess.Popen(
         backend_cmd,
         cwd=str(BACKEND_DIR),
@@ -442,7 +659,9 @@ def step3_start_services(reload_backend: bool = True) -> None:
         **popen_kwargs,
     )
 
-    info(f"Starting Frontend -> http://localhost:{FRONTEND_PORT}")
+    info(f"Starting Frontend -> https://localhost:{FRONTEND_PORT}")
+    for local_ip in lan_ips:
+        info(f"Mobile / LAN URL  -> https://{local_ip}:{FRONTEND_PORT}")
     frontend_proc = subprocess.Popen(
         frontend_cmd,
         cwd=str(FRONTEND_DIR),
@@ -480,7 +699,7 @@ def main() -> None:
     parser.add_argument(
         "--check-only",
         action="store_true",
-        help="Run Step 1, Step 1b, and Step 2 without starting servers.",
+        help="Run Step 1, Step 1b, Step 1c, and Step 2 without starting servers.",
     )
     parser.add_argument(
         "--install",
@@ -496,14 +715,19 @@ def main() -> None:
 
     step1_ensure_venv()
     step1b_ensure_packages(force_install=args.install)
+    step1c_check_https_certificates()
     step2_check_database()
 
     if args.check_only:
-        banner("DONE", "Environment, packages, and database checks completed (--check-only).")
+        banner("DONE", "Environment, packages, HTTPS certificates, and database checks completed (--check-only).")
         return
 
     step3_start_services(reload_backend=not args.no_reload)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n[SHUTDOWN] Ctrl+C received. Services stopped.", flush=True)
+        raise SystemExit(130)

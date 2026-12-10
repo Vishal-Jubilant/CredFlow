@@ -157,7 +157,7 @@ export function Toaster({ toasts, onDismiss, className }) {
       aria-live="polite"
       aria-label="Notifications"
       className={cn(
-        "pointer-events-none fixed inset-x-3 bottom-[84px] z-[90] flex flex-col items-end gap-2.5 sm:inset-x-auto sm:right-6 lg:bottom-6",
+        "pointer-events-none fixed inset-x-3 bottom-[calc(82px+env(safe-area-inset-bottom))] z-[90] flex flex-col items-end gap-2.5 sm:inset-x-auto sm:right-6 lg:bottom-6",
         className
       )}
     >

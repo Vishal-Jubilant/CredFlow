@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  ArrowDown,
   CalendarDays,
   ArrowRight,
   Building2,
@@ -15,6 +15,15 @@ import {
   X,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import {
+  IncentiveFilterGroup,
+  buildCompanyFilterOptions,
+  buildIncentiveDropdownFilters,
+  buildIncentiveTypeFilterOptions,
+  buildUniqueTextFilterOptions,
+  matchesIncentiveDropdownFilters,
+  sortFilterOptionsAscending,
+} from "@/components/ui/incentive-filters";
 import {
   TABLE_PAGE_SIZE,
   Table,
@@ -32,16 +41,23 @@ import {
 } from "@/components/ui/workflow-step-tooltip";
 import {
   APPROVAL_STAGES,
+  PAYOUT_STATUS_ROLES,
   canUserActOnIncentive,
   computeDailyIntShareReward,
   formatApprovalDateTime,
   formatNumericDate,
+  formatRatePctValue,
+  formatVerifierEditBadge,
   getApprovalTimeline,
   getDailyIntTierRate,
-  getIncentiveActionForUser,
+  getDefaultRatePctForType,
+  getIncentiveTypeBadgeClass,
+  getRequestFilterStatusKey,
+  getRequestStatus,
   getRequestsForUser,
   getStageMeta,
   getVisibleApprovalTimeline,
+  isEditedByVerifier,
 } from "@/lib/workflow";
 
 const DAILY_INT_TYPE = "Daily Int";
@@ -56,77 +72,42 @@ const formatDisplayDate = (dateStr) => {
 };
 
 /**
- * Maps internal workflow stage + viewer into Pending / Approved / Rejected status.
+ * Returns the badge tone key and display label for My Requests rows and modal headers.
+ * Admin, User, and Accounts show Pending / Unpaid / Paid; approver roles (Verifier, Partner, MD) show Pending / Approved.
  */
-function getRequestStatus(record, role, user) {
-  const userAction = getIncentiveActionForUser(record, user);
-  if (userAction) return userAction.decision === "approved" ? "Approved" : "Rejected";
-
-  const stage = record?.approval?.stage;
-  if (
-    stage === APPROVAL_STAGES.VERIFIER_DECLINED ||
-    stage === APPROVAL_STAGES.PARTNER_DECLINED ||
-    stage === APPROVAL_STAGES.MD_DECLINED ||
-    stage === APPROVAL_STAGES.ACCOUNTS_DECLINED
-  ) {
-    return "Rejected";
-  }
-  if (role === "Verifier") {
-    if (stage === APPROVAL_STAGES.VERIFIER_PENDING) return "Pending";
-    return "Approved";
-  }
-  if (role === "Partner") {
-    if (stage === APPROVAL_STAGES.PARTNER_PENDING || stage === APPROVAL_STAGES.VERIFIER_PENDING) {
-      return "Pending";
-    }
-    if (
-      stage === APPROVAL_STAGES.MD_PENDING ||
-      stage === APPROVAL_STAGES.ACCOUNTS_PENDING ||
-      stage === APPROVAL_STAGES.ACCOUNTS_PAID ||
-      stage === APPROVAL_STAGES.MD_APPROVED
-    ) {
-      return "Approved";
-    }
-  }
-  if (role === "MD") {
-    if (stage === APPROVAL_STAGES.MD_PENDING) return "Pending";
-    if (
-      stage === APPROVAL_STAGES.ACCOUNTS_PENDING ||
-      stage === APPROVAL_STAGES.ACCOUNTS_PAID ||
-      stage === APPROVAL_STAGES.MD_APPROVED
-    ) {
-      return "Approved";
-    }
-  }
-  if (role === "Accounts") {
-    if (stage === APPROVAL_STAGES.ACCOUNTS_PENDING) return "Pending";
-    if (stage === APPROVAL_STAGES.ACCOUNTS_PAID || stage === APPROVAL_STAGES.MD_APPROVED) {
-      return "Approved";
-    }
-  }
-  if (stage === APPROVAL_STAGES.ACCOUNTS_PAID || stage === APPROVAL_STAGES.MD_APPROVED) {
-    return "Approved";
-  }
-  return "Pending";
-}
-
-/**
- * Returns the concise status badge label for My Requests rows and modal headers.
- */
-function getDisplayRequestLabel(stageMeta, userAction, role) {
-  if (userAction) {
-    if (userAction.decision === "approved") {
-      return role === "Accounts" ? "Paid" : "Approved";
-    }
-    return "Declined";
-  }
+function getRequestBadgeMeta(record, role, user) {
+  const stageMeta = getStageMeta(record);
   if (stageMeta.state === "scheduled") {
-    return "Scheduled";
+    return { stageStatus: "Scheduled", statusLabel: "Scheduled" };
   }
-  if (stageMeta.state === "pending" || stageMeta.state === "eligible") {
-    return role === "Accounts" ? "Unpaid" : "Pending";
+  if (PAYOUT_STATUS_ROLES.has(role)) {
+    if (stageMeta.state === "declined") {
+      return { stageStatus: "Rejected", statusLabel: "Declined" };
+    }
+    if (stageMeta.state === "paid") {
+      return { stageStatus: "Approved", statusLabel: "Paid" };
+    }
+    if (stageMeta.stage === APPROVAL_STAGES.ACCOUNTS_PENDING) {
+      return { stageStatus: "Pending", statusLabel: "Unpaid" };
+    }
+    return {
+      stageStatus: "Pending",
+      statusLabel:
+        role === "Accounts"
+          ? "Unpaid"
+          : role === "Admin" && stageMeta.state === "pending"
+            ? stageMeta.label
+            : "Pending",
+    };
   }
-  return stageMeta.label;
+  const reqStatus = getRequestStatus(record, role, user);
+  const statusLabel =
+    reqStatus === "Approved"
+      ? "Approved"
+      : reqStatus === "Rejected"
+        ? "Declined"
+        : "Pending";
+  return { stageStatus: reqStatus, statusLabel };
 }
 
 const STATUS_CLS = {
@@ -178,7 +159,9 @@ export function IncentiveRequestDetailsModal({
         const noOfDays = Number(allocation.noOfDays || 0);
         const totalPrincipal = Number(record.disbursedAmount || 0);
         const isDailyInt = record.incentiveType === DAILY_INT_TYPE;
-        const ratePct = Number(record.ratePct ?? (isDailyInt ? 2.5 : 0.05));
+        const ratePct = Number(
+          record.ratePct ?? (isDailyInt ? 2.5 : getDefaultRatePctForType(record.incentiveType))
+        );
         return {
           ...allocation,
           rowNo: index + 1,
@@ -204,25 +187,16 @@ export function IncentiveRequestDetailsModal({
   );
   const selectedRateBadge = selectedIsDailyInt
     ? `${Number(record?.ratePct ?? 2.5).toFixed(1)}% Int`
-    : `${Number(record?.ratePct ?? 0.05).toFixed(2)}%`;
+    : `${formatRatePctValue(record?.ratePct ?? getDefaultRatePctForType(record?.incentiveType))}%`;
 
-  return (
+  const modal = (
     <AnimatePresence>
       {record ? (() => {
-        const modalStage = getStageMeta(record);
-        const modalAction = getIncentiveActionForUser(record, currentUser);
-        const modalStatus = modalAction
-          ? modalAction.decision === "approved"
-            ? "Approved"
-            : "Rejected"
-          : modalStage.state === "declined"
-            ? "Rejected"
-            : modalStage.state === "paid"
-              ? "Approved"
-              : modalStage.state === "scheduled"
-                ? "Scheduled"
-                : "Pending";
-        const workflowLabel = getDisplayRequestLabel(modalStage, modalAction, role);
+        const { stageStatus: modalStatus, statusLabel: workflowLabel } = getRequestBadgeMeta(
+          record,
+          role,
+          currentUser
+        );
         const canAct = canUserActOnIncentive(record, currentUser);
         const requestedAt = record.approval?.createdAt;
         return (
@@ -257,7 +231,7 @@ export function IncentiveRequestDetailsModal({
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               className="relative flex max-h-[92dvh] w-full max-w-[1200px] flex-col overflow-hidden rounded-[20px] border border-border/80 bg-card text-foreground shadow-[0_32px_90px_-24px_rgb(10_20_14/0.55)] sm:rounded-[24px]"
             >
-              <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-muted/35 px-4 py-3.5 sm:gap-4 sm:px-7 sm:py-5">
+              <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-muted/35 px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4 lg:px-7 lg:py-5">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h2
@@ -272,6 +246,12 @@ export function IncentiveRequestDetailsModal({
                       {modalStatus === "Pending" ? <Clock3 className="size-3" /> : null}
                       {workflowLabel}
                     </span>
+                    {isEditedByVerifier(record) ? (
+                      <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--fy-600)_32%,transparent)] bg-[var(--fy-soft)] px-2.5 py-1 text-[11px] font-semibold leading-snug text-[var(--fy-text)]">
+                        <Pencil className="size-3 shrink-0" />
+                        <span>{formatVerifierEditBadge(record)}</span>
+                      </span>
+                    ) : null}
                   </div>
                   <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-muted-foreground">
                     <CalendarDays className="size-3.5" />
@@ -287,13 +267,13 @@ export function IncentiveRequestDetailsModal({
                   onClick={() => {
                     onClose?.();
                   }}
-                  className="fy-focus grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  className="fy-focus grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)]"
                 >
                   <X className="size-4.5" />
                 </button>
               </header>
 
-              <div className="fy-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-7 sm:py-5">
+              <div className="fy-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5 lg:px-7">
                 <section aria-labelledby="request-client-heading">
                   <h3
                     id="request-client-heading"
@@ -301,8 +281,10 @@ export function IncentiveRequestDetailsModal({
                   >
                     {record.clientName || "Incentive request"}
                   </h3>
-                  <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[12.5px] text-muted-foreground sm:text-[13px]">
-                    <span>{record.incentiveType || "Fresh - Own"}</span>
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted-foreground sm:text-[13px]">
+                    <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${getIncentiveTypeBadgeClass(record.incentiveType || "Fresh - Own")}`}>
+                      {record.incentiveType || "Fresh - Own"}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <span>
                       Recipient{" "}
@@ -368,7 +350,7 @@ export function IncentiveRequestDetailsModal({
                       <h4 className="text-[11.5px] font-medium text-muted-foreground sm:text-[12px]">
                         {metric.title}
                       </h4>
-                      <p className="mb-1 mt-auto truncate pt-2 text-[17px] font-medium leading-tight tracking-[-0.025em] tabular-nums text-foreground sm:text-[21px]">
+                      <p className="mb-1 mt-auto truncate pt-2 text-[clamp(15px,4.2vw,18px)] font-medium leading-tight tracking-[-0.025em] tabular-nums text-foreground sm:text-[20px] lg:text-[21px]">
                         {metric.value}
                       </p>
                       <p
@@ -390,19 +372,19 @@ export function IncentiveRequestDetailsModal({
                 </section>
 
                 <section className="mt-5 overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[var(--fy-shadow)]">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-4 py-3.5 sm:px-5">
-                    <div className="flex items-center gap-2.5">
-                      <span className="grid size-8 place-items-center rounded-lg bg-[var(--fy-soft)] text-[var(--fy-text)]">
+                  <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-3.5 sm:flex-wrap sm:gap-3 sm:px-5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="grid size-8 flex-none place-items-center rounded-lg bg-[var(--fy-soft)] text-[var(--fy-text)]">
                         <Building2 className="size-4" />
                       </span>
-                      <div>
-                        <h3 className="text-[14px] font-semibold">Share Allocations</h3>
-                        <p className="text-[11.5px] text-muted-foreground">
+                      <div className="min-w-0">
+                        <h3 className="truncate text-[14px] font-semibold">Share Allocations</h3>
+                        <p className="hidden text-[11.5px] text-muted-foreground sm:block">
                           Lender-wise principal allocation, percentage, and applied commission tier.
                         </p>
                       </div>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">
                       Disbursed {formatDisplayDate(record.disbursedDate)}
                     </p>
                   </div>
@@ -613,9 +595,9 @@ export function IncentiveRequestDetailsModal({
                       </h3>
                     </div>
 
-                    <div className="fy-scroll overflow-x-auto px-4 py-5 sm:px-5 sm:py-6">
+                    <div className="fy-scroll overflow-x-auto px-2.5 py-4 sm:px-5 sm:py-6">
                       <div
-                        className={`mx-auto flex w-full flex-col items-center gap-3 sm:min-w-fit sm:flex-row sm:items-start sm:gap-0 ${
+                        className={`mx-auto flex w-full flex-row items-start justify-between gap-0 sm:min-w-fit ${
                           selectedTimeline.length <= 2
                             ? "sm:max-w-[440px]"
                             : selectedTimeline.length === 3
@@ -644,50 +626,45 @@ export function IncentiveRequestDetailsModal({
                           return (
                             <div
                               key={step.key}
-                              className={`flex flex-col items-center sm:flex-row sm:items-start ${
-                                index < selectedTimeline.length - 1 ? "w-full sm:min-w-0 sm:flex-1" : "sm:flex-none"
+                              className={`flex flex-row items-start ${
+                                index < selectedTimeline.length - 1 ? "min-w-0 flex-1" : "flex-none"
                               }`}
                             >
-                              <div className="flex w-full max-w-[200px] flex-none flex-col items-center text-center sm:w-[156px]">
+                              <div className="flex w-[48px] flex-none flex-col items-center text-center sm:w-[112px] md:w-[130px] lg:w-[152px]">
                                 <WorkflowNodeHoverTrigger step={step} stepMeta={stepMeta}>
-                                  <span className={`grid size-11 place-items-center rounded-full ${nodeStyle}`}>
+                                  <span className={`grid size-8 place-items-center rounded-full sm:size-11 ${nodeStyle}`}>
                                     {isAdminStep ? (
-                                      <UserRound className="size-5" strokeWidth={1.8} />
+                                      <UserRound className="size-3.5 sm:size-5" strokeWidth={1.8} />
                                     ) : isCompleted ? (
-                                      <Check className="size-5" strokeWidth={2.2} />
+                                      <Check className="size-3.5 sm:size-5" strokeWidth={2.2} />
                                     ) : isActive ? (
-                                      <Clock3 className="size-5" strokeWidth={1.9} />
+                                      <Clock3 className="size-3.5 sm:size-5" strokeWidth={1.9} />
                                     ) : isDeclined ? (
-                                      <X className="size-5" strokeWidth={2} />
+                                      <X className="size-3.5 sm:size-5" strokeWidth={2} />
                                     ) : (
-                                      <span className="text-sm font-semibold tabular-nums">
+                                      <span className="text-[11px] font-semibold tabular-nums sm:text-sm">
                                         {step.stepNo}
                                       </span>
                                     )}
                                   </span>
                                 </WorkflowNodeHoverTrigger>
-                                <span className="mt-2.5 max-w-full truncate text-[13px] font-semibold text-foreground sm:mt-3">
+                                <span className="mt-1.5 max-w-full truncate text-[10px] font-semibold leading-tight text-foreground sm:mt-3 sm:text-[13px] sm:leading-normal">
                                   {step.actorName}
                                 </span>
-                                <span className="mt-0.5 text-[11px] font-medium text-muted-foreground">
+                                <span className="mt-0.5 max-w-full truncate text-[9px] font-medium text-muted-foreground sm:text-[11px]">
                                   {step.role}
                                 </span>
                               </div>
                               {index < selectedTimeline.length - 1 ? (
-                                <>
-                                  <div
-                                    aria-hidden="true"
-                                    className={`-mx-5 hidden h-11 min-w-12 flex-1 items-center sm:flex ${
-                                      isCompleted ? "text-[var(--fy-text)]" : "text-muted-foreground/50"
-                                    }`}
-                                  >
-                                    <span className={`h-px flex-1 ${isCompleted ? "bg-[var(--fy-600)]" : "bg-border"}`} />
-                                    <ArrowRight className="-ml-1 size-3.5 flex-none" strokeWidth={1.8} />
-                                  </div>
-                                  <div aria-hidden="true" className="my-1 flex justify-center sm:hidden">
-                                    <ArrowDown className={`size-4 ${isCompleted ? "text-[var(--fy-text)]" : "text-muted-foreground/60"}`} strokeWidth={1.8} />
-                                  </div>
-                                </>
+                                <div
+                                  aria-hidden="true"
+                                  className={`mx-0 flex h-8 min-w-3 flex-1 items-center px-0.5 sm:-mx-3 sm:h-11 sm:min-w-8 sm:px-0 md:-mx-4 lg:-mx-5 lg:min-w-12 ${
+                                    isCompleted ? "text-[var(--fy-text)]" : "text-muted-foreground/50"
+                                  }`}
+                                >
+                                  <span className={`h-px min-w-[4px] flex-1 ${isCompleted ? "bg-[var(--fy-600)]" : "bg-border"}`} />
+                                  <ArrowRight className="-ml-1 size-3 flex-none sm:size-3.5" strokeWidth={1.8} />
+                                </div>
                               ) : null}
                             </div>
                           );
@@ -698,7 +675,7 @@ export function IncentiveRequestDetailsModal({
                 ) : null}
               </div>
 
-              <footer className="shrink-0 border-t border-border/70 bg-muted/20 px-4 py-3.5 sm:px-7">
+              <footer className="shrink-0 border-t border-border/70 bg-muted/20 px-4 py-3.5 sm:px-6 lg:px-7">
                 {canAct && onDecision ? (
                   <div className="flex w-full items-center justify-end gap-2.5">
                     <button
@@ -747,7 +724,26 @@ export function IncentiveRequestDetailsModal({
       })() : null}
     </AnimatePresence>
   );
+
+  if (typeof document === "undefined") return null;
+
+  const activeRoot = document.querySelector(".fy-root");
+  const isDark = activeRoot?.classList.contains("fy-dark") ?? false;
+  const accent = activeRoot ? getComputedStyle(activeRoot).getPropertyValue("--fy-a").trim() : "";
+
+  return createPortal(
+    <div
+      className={`fy-root${isDark ? " fy-dark" : ""}`}
+      style={accent ? { "--fy-a": accent } : undefined}
+    >
+      {modal}
+    </div>,
+    document.body
+  );
 }
+
+const getDefaultRequestStatusFilter = (role) =>
+  role === "Accounts" ? [] : ["pending"];
 
 export function MyRequestsView({
   q = "",
@@ -756,17 +752,40 @@ export function MyRequestsView({
   workspaceUsers = [],
   requestOpenTarget = null,
   onEditScheduled,
+  onEditVerifier,
   onDecision,
 }) {
-  const [tab, setTab] = useState("Pending");
+  const role = currentUser?.role || "Admin";
+  const [statusFilter, setStatusFilter] = useState(() =>
+    getDefaultRequestStatusFilter(role)
+  );
+  const [prevRole, setPrevRole] = useState(role);
+  if (prevRole !== role) {
+    setPrevRole(role);
+    setStatusFilter(getDefaultRequestStatusFilter(role));
+  }
+  const [companyFilter, setCompanyFilter] = useState([]);
+  const [recipientFilter, setRecipientFilter] = useState([]);
+  const [partnerFilter, setPartnerFilter] = useState([]);
+  const [typeFilter, setTypeFilter] = useState([]);
   const [page, setPage] = useState(1);
   const [selectedRequestId, setSelectedRequestId] = useState(
     () => requestOpenTarget?.incentiveId ?? null
   );
-  const [prevKey, setPrevKey] = useState(`${q}:${tab}`);
+  const isPartnerRole = role === "Partner";
+  const isAdminRole = role === "Admin";
+  const isVerifierRole = role === "Verifier";
+  const isAccountsRole = role === "Accounts";
+  const showEditColumn = isAdminRole || isVerifierRole;
+  const includePartnerFilter = !isPartnerRole;
+  const showPartnerColumn = !isPartnerRole;
+  const emptyColSpan = 7 + (showPartnerColumn ? 1 : 0) + (showEditColumn ? 1 : 0);
+  const cleanQ = q.trim().toLowerCase();
+
+  const resetKey = `${q}:${statusFilter.join(",")}:${companyFilter.join(",")}:${recipientFilter.join(",")}:${partnerFilter.join(",")}:${typeFilter.join(",")}:${role}`;
+  const [prevKey, setPrevKey] = useState(resetKey);
   const [prevOpenTargetKey, setPrevOpenTargetKey] = useState(requestOpenTarget?.key ?? null);
 
-  const resetKey = `${q}:${tab}`;
   if (prevKey !== resetKey) {
     setPrevKey(resetKey);
     setPage(1);
@@ -778,32 +797,121 @@ export function MyRequestsView({
     }
   }
 
-  const role = currentUser?.role || "Admin";
-  const cleanQ = q.trim().toLowerCase();
-
   const roleRequests = useMemo(() => {
     const requests = getRequestsForUser(incentives, currentUser);
-    return role === "Admin"
+    return isAdminRole
       ? requests.filter((item) => getStageMeta(item).state !== "paid")
       : requests;
-  }, [incentives, currentUser, role]);
+  }, [incentives, currentUser, isAdminRole]);
   const selectedRequest = roleRequests.find((item) => item.id === selectedRequestId) ?? null;
 
-  const searchedRequests = useMemo(() => {
-    const list = cleanQ
-      ? roleRequests.filter((item) => {
-          const companies = (item.allocations ?? []).map((a) => a.company).join(" ");
-          const status = getRequestStatus(item, role, currentUser);
-          const stageMeta = getStageMeta(item);
-          const displayLabel = getDisplayRequestLabel(
-            stageMeta,
-            getIncentiveActionForUser(item, currentUser),
-            role
-          );
-          const hay = `${item.recipient ?? ""} ${item.clientName ?? ""} ${item.partner ?? ""} ${item.incentiveType ?? ""} ${companies} ${status} ${stageMeta.label} ${displayLabel}`.toLowerCase();
-          return hay.includes(cleanQ);
+  const companyOptions = useMemo(() => buildCompanyFilterOptions(roleRequests), [roleRequests]);
+  const recipientOptions = useMemo(
+    () => buildUniqueTextFilterOptions(roleRequests, (item) => item?.recipient, "All Recipients"),
+    [roleRequests]
+  );
+  const partnerOptions = useMemo(
+    () => buildUniqueTextFilterOptions(roleRequests, (item) => item?.partner, "All Partners"),
+    [roleRequests]
+  );
+  const incentiveTypeOptions = useMemo(
+    () => buildIncentiveTypeFilterOptions(roleRequests),
+    [roleRequests]
+  );
+  const statusOptions = useMemo(() => {
+    const itemOptions = isAccountsRole
+      ? [
+          { value: "unpaid", label: "Unpaid", dot: "bg-[var(--fy-amber)]" },
+          { value: "paid", label: "Paid", dot: "bg-[var(--fy-600)]" },
+          { value: "declined", label: "Declined", dot: "bg-[var(--fy-rose)]" },
+        ]
+      : isAdminRole
+        ? [
+            { value: "pending", label: "Pending", dot: "bg-[var(--fy-amber)]" },
+            { value: "unpaid", label: "Unpaid", dot: "bg-[var(--fy-amber)]" },
+            { value: "paid", label: "Paid", dot: "bg-[var(--fy-600)]" },
+            {
+              value: "scheduled",
+              label: "Scheduled",
+              dot: "bg-[#0284c7] dark:bg-[#7dd3fc]",
+            },
+            { value: "declined", label: "Declined", dot: "bg-[var(--fy-rose)]" },
+          ]
+        : PAYOUT_STATUS_ROLES.has(role)
+          ? [
+              { value: "pending", label: "Pending", dot: "bg-[var(--fy-amber)]" },
+              { value: "unpaid", label: "Unpaid", dot: "bg-[var(--fy-amber)]" },
+              { value: "paid", label: "Paid", dot: "bg-[var(--fy-600)]" },
+              { value: "declined", label: "Declined", dot: "bg-[var(--fy-rose)]" },
+            ]
+          : [
+              { value: "pending", label: "Pending", dot: "bg-[var(--fy-amber)]" },
+              { value: "approved", label: "Approved", dot: "bg-[var(--fy-600)]" },
+              { value: "declined", label: "Declined", dot: "bg-[var(--fy-rose)]" },
+            ];
+    return sortFilterOptionsAscending("All Statuses", itemOptions);
+  }, [isAccountsRole, isAdminRole, role]);
+  const hasActiveDropdownFilters =
+    companyFilter.length > 0 ||
+    recipientFilter.length > 0 ||
+    typeFilter.length > 0 ||
+    statusFilter.length > 0 ||
+    (includePartnerFilter && partnerFilter.length > 0);
+  const resetDropdownFilters = () => {
+    setCompanyFilter([]);
+    setRecipientFilter([]);
+    setPartnerFilter([]);
+    setTypeFilter([]);
+    setStatusFilter([]);
+  };
+  const dropdownFilters = buildIncentiveDropdownFilters({
+    prefix: `fy-${String(role).toLowerCase()}-request-filter`,
+    includePartner: includePartnerFilter,
+    showReset: hasActiveDropdownFilters,
+    recipientFilter,
+    onRecipientChange: setRecipientFilter,
+    recipientOptions,
+    partnerFilter,
+    onPartnerChange: setPartnerFilter,
+    partnerOptions,
+    typeFilter,
+    onTypeChange: setTypeFilter,
+    typeOptions: incentiveTypeOptions,
+    companyFilter,
+    onCompanyChange: setCompanyFilter,
+    companyOptions,
+    statusFilter,
+    onStatusChange: setStatusFilter,
+    statusOptions,
+  });
+
+  const shown = useMemo(() => {
+    const list = roleRequests.filter((item) => {
+      if (
+        !matchesIncentiveDropdownFilters(item, {
+          companyFilter,
+          recipientFilter,
+          partnerFilter,
+          typeFilter,
+          includePartner: includePartnerFilter,
         })
-      : roleRequests;
+      ) {
+        return false;
+      }
+      if (
+        statusFilter.length > 0 &&
+        !statusFilter.includes(getRequestFilterStatusKey(item, role, currentUser))
+      ) {
+        return false;
+      }
+      if (!cleanQ) return true;
+      const companies = (item.allocations ?? []).map((a) => a.company).join(" ");
+      const status = getRequestStatus(item, role, currentUser);
+      const stageMeta = getStageMeta(item);
+      const { statusLabel: displayLabel } = getRequestBadgeMeta(item, role, currentUser);
+      const hay = `${item.recipient ?? ""} ${item.clientName ?? ""} ${item.partner ?? ""} ${item.incentiveType ?? ""} ${companies} ${status} ${stageMeta.label} ${displayLabel}`.toLowerCase();
+      return hay.includes(cleanQ);
+    });
 
     return [...list].sort((a, b) => {
       const actA = canUserActOnIncentive(a, currentUser) ? 1 : 0;
@@ -813,25 +921,18 @@ export function MyRequestsView({
       const tB = new Date(b.approval?.createdAt || b.disbursedDate || 0).getTime();
       return tB - tA;
     });
-  }, [roleRequests, cleanQ, role, currentUser]);
-
-  const counts = useMemo(
-    () => ({
-      all: searchedRequests.length,
-      Pending: searchedRequests.filter((r) => getRequestStatus(r, role, currentUser) === "Pending").length,
-      Approved: searchedRequests.filter((r) => getRequestStatus(r, role, currentUser) === "Approved").length,
-      Rejected: searchedRequests.filter((r) => getRequestStatus(r, role, currentUser) === "Rejected").length,
-    }),
-    [searchedRequests, role, currentUser]
-  );
-
-  const shown = useMemo(
-    () =>
-      tab === "all"
-        ? searchedRequests
-        : searchedRequests.filter((r) => getRequestStatus(r, role, currentUser) === tab),
-    [searchedRequests, tab, role, currentUser]
-  );
+  }, [
+    roleRequests,
+    companyFilter,
+    recipientFilter,
+    partnerFilter,
+    typeFilter,
+    includePartnerFilter,
+    statusFilter,
+    cleanQ,
+    role,
+    currentUser,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(shown.length / TABLE_PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -850,48 +951,24 @@ export function MyRequestsView({
               ? "Incentive requests where you are listed as recipient."
               : "Incentive approval requests across Pending, Approved, and Rejected stages.";
 
-  const filterTabs = [
-    { id: "all", label: "All", count: counts.all },
-    { id: "Pending", label: role === "Accounts" ? "Unpaid" : "Pending", count: counts.Pending },
-    { id: "Approved", label: role === "Accounts" ? "Paid" : "Approved", count: counts.Approved },
-    { id: "Rejected", label: "Rejected", count: counts.Rejected },
-  ];
-
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 px-1 sm:mb-5 sm:px-0">
-        <div>
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3 px-1 sm:mb-5 sm:px-0">
+        <div className="min-w-0">
           <RiseTitle text="My Requests" id="fy-h-request" />
-          <motion.p variants={fileV} className="mt-1.5 text-muted-foreground">
+          <motion.p variants={fileV} className="mt-1.5 hidden text-muted-foreground sm:block">
             {subtitle}
           </motion.p>
         </div>
 
-        <motion.div
-          variants={fileV}
-          role="tablist"
-          aria-label="Filter requests by status"
-          className="grid w-full grid-cols-4 items-center gap-1 rounded-2xl border border-border/80 bg-card p-1 shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] sm:inline-flex sm:w-auto"
-        >
-          {filterTabs.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(item.id)}
-                className={`fy-focus inline-flex items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-[12.5px] font-medium transition-colors sm:px-3 sm:text-[13px] ${
-                  active
-                    ? "bg-[var(--fy-soft)] font-semibold text-[var(--fy-text)]"
-                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                }`}
-              >
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+        <motion.div variants={fileV} className="w-full min-w-0 max-w-full 2xl:w-auto 2xl:flex-none">
+          <IncentiveFilterGroup
+            ariaLabel={`Filter ${String(role).toLowerCase()} requests`}
+            filters={dropdownFilters}
+            showReset={hasActiveDropdownFilters}
+            onReset={resetDropdownFilters}
+            className="w-full 2xl:w-auto"
+          />
         </motion.div>
       </div>
 
@@ -902,26 +979,8 @@ export function MyRequestsView({
             {paged.map((item, idx) => {
               const rowNum = startIdx + idx + 1;
               const recipientName = item.recipient || "Member";
-              const allocs = Array.isArray(item.allocations) ? item.allocations : [];
-              const primaryCompany = allocs[0]?.company ?? "—";
-              const extraShares = Math.max(0, allocs.length - 1);
               const stageMeta = getStageMeta(item);
-              const userAction = getIncentiveActionForUser(item, currentUser);
-              const stageStatus = userAction
-                ? userAction.decision === "approved"
-                  ? "Approved"
-                  : "Rejected"
-                : stageMeta.state === "declined"
-                  ? "Rejected"
-                  : stageMeta.state === "paid"
-                    ? "Approved"
-                    : stageMeta.state === "scheduled"
-                      ? "Scheduled"
-                      : "Pending";
-              const statusLabel =
-                role === "Admin" && stageMeta.state === "pending"
-                  ? stageMeta.label
-                  : getDisplayRequestLabel(stageMeta, userAction, role);
+              const { stageStatus, statusLabel } = getRequestBadgeMeta(item, role, currentUser);
 
               return (
                 <div
@@ -937,27 +996,16 @@ export function MyRequestsView({
                       setSelectedRequestId(item.id);
                     }
                   }}
-                  className="cursor-pointer space-y-2.5 p-3.5 transition-colors active:bg-muted/60 hover:bg-muted/40 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--fy-600)]"
+                  className="cursor-pointer space-y-2 p-3.5 transition-colors active:bg-muted/60 hover:bg-muted/40 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--fy-600)]"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
-                          #{String(rowNum).padStart(2, "0")}
-                        </span>
-                        <span className="truncate text-[14.5px] font-semibold text-foreground">
-                          <Highlight text={item.clientName || recipientName} q={cleanQ} />
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
-                        <span className="font-medium text-foreground/90">
-                          <Highlight text={recipientName} q={cleanQ} />
-                        </span>
-                        {" · "}
-                        <span>
-                          Partner <Highlight text={item.partner || "—"} q={cleanQ} />
-                        </span>
-                      </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+                        #{String(rowNum).padStart(2, "0")}
+                      </span>
+                      <span className="truncate text-[14.5px] font-semibold text-foreground">
+                        <Highlight text={item.clientName || recipientName} q={cleanQ} />
+                      </span>
                     </div>
                     <span
                       className={`inline-flex flex-none items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${STATUS_CLS[stageStatus]}`}
@@ -966,35 +1014,32 @@ export function MyRequestsView({
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground/85">
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <span className="min-w-0 truncate text-[12px] font-medium text-foreground/90">
+                        <Highlight text={recipientName} q={cleanQ} />
+                      </span>
+                      <span className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${getIncentiveTypeBadgeClass(item.incentiveType || "Fresh - Own")}`}>
                         <Highlight text={item.incentiveType || "Fresh - Own"} q={cleanQ} />
                       </span>
-                      {item.incentiveType === DAILY_INT_TYPE ? (
-                        <span className="inline-flex h-5 items-center rounded-full bg-[var(--fy-soft)] px-2 text-[10.5px] font-medium tabular-nums text-[var(--fy-text)]">
-                          {`${Number(item.ratePct ?? 2.5).toFixed(1)}% Int`}
-                        </span>
-                      ) : null}
-                      {item.dailyIntMonth ? <span>{item.dailyIntMonth}</span> : null}
-                      <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground/85">
-                        <Highlight text={primaryCompany} q={cleanQ} />
-                        {extraShares > 0 ? ` +${extraShares}` : ""}
-                      </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <span className="tabular-nums">
                         {formatDisplayDate(item.disbursedDate || "")}
                       </span>
-                      {role === "Admin" && stageMeta.state === "scheduled" ? (
+                      {(isAdminRole && stageMeta.state === "scheduled") || (isVerifierRole && stageMeta.stage === APPROVAL_STAGES.VERIFIER_PENDING) ? (
                         <button
                           type="button"
-                          aria-label={`Edit scheduled request for ${recipientName}`}
+                          aria-label={isVerifierRole ? `Edit company allocations for ${recipientName}` : `Edit scheduled request for ${recipientName}`}
                           onClick={(event) => {
                             event.stopPropagation();
-                            onEditScheduled?.(item);
+                            if (isVerifierRole) {
+                              onEditVerifier?.(item);
+                            } else {
+                              onEditScheduled?.(item);
+                            }
                           }}
-                          className="fy-focus inline-flex size-8 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-[var(--fy-soft)] hover:text-[var(--fy-text)]"
+                          className="fy-focus inline-flex size-7 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-[var(--fy-soft)] hover:text-[var(--fy-text)]"
                         >
                           <Pencil className="size-3.5" />
                         </button>
@@ -1014,24 +1059,20 @@ export function MyRequestsView({
                   <p className="text-sm font-medium text-foreground">
                     {cleanQ
                       ? "No requests match your search"
-                      : tab !== "all"
-                        ? `No ${
-                            tab === "Approved" && role === "Accounts"
-                              ? "paid"
-                              : tab === "Pending" && role === "Accounts"
-                                ? "unpaid"
-                                : tab.toLowerCase()
-                          } requests`
+                      : hasActiveDropdownFilters
+                        ? "No requests match selected filters"
                         : "No requests yet"}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {cleanQ
                       ? "Try clearing or updating the search query above."
-                      : role === "Partner"
-                        ? "Requests appear here when Admin assigns an incentive to you."
-                        : role === "MD"
-                          ? "Requests appear here once approved by the assigned Partner."
-                          : "Created incentive requests will appear here."}
+                      : hasActiveDropdownFilters
+                        ? "Try changing or resetting the filters above."
+                        : role === "Partner"
+                          ? "Requests appear here when Admin assigns an incentive to you."
+                          : role === "MD"
+                            ? "Requests appear here once approved by the assigned Partner."
+                            : "Created incentive requests will appear here."}
                   </p>
                 </div>
               </div>
@@ -1039,19 +1080,28 @@ export function MyRequestsView({
           </div>
 
           {/* Tablet & Monitor table */}
-          <div className="hidden md:block">
-          <Table stable className={`${role === "Admin" ? "min-w-[980px]" : "min-w-[920px]"} text-left`}>
+          <div className="hidden md:flex md:flex-1 md:flex-col">
+          <Table
+            stable
+            className={`${
+              showEditColumn
+                ? "min-w-[980px]"
+                : showPartnerColumn
+                  ? "min-w-[920px]"
+                  : "min-w-[820px]"
+            } text-left`}
+          >
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-16 pl-6 pr-4">#</TableHead>
                 <TableHead>Recipient</TableHead>
                 <TableHead>Client Name</TableHead>
-                <TableHead>Partner</TableHead>
+                {showPartnerColumn ? <TableHead>Partner</TableHead> : null}
                 <TableHead>Disbursed Date</TableHead>
                 <TableHead>Incentive Type</TableHead>
                 <TableHead>Company</TableHead>
                 <TableHead className="pr-6 text-center">Status</TableHead>
-                {role === "Admin" ? <TableHead className="pr-6 text-center">Edit</TableHead> : null}
+                {showEditColumn ? <TableHead className="pr-6 text-center">Edit</TableHead> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1062,22 +1112,7 @@ export function MyRequestsView({
                 const primaryCompany = allocs[0]?.company ?? "—";
                 const extraShares = Math.max(0, allocs.length - 1);
                 const stageMeta = getStageMeta(item);
-                const userAction = getIncentiveActionForUser(item, currentUser);
-                const stageStatus = userAction
-                  ? userAction.decision === "approved"
-                    ? "Approved"
-                    : "Rejected"
-                  : stageMeta.state === "declined"
-                    ? "Rejected"
-                    : stageMeta.state === "paid"
-                      ? "Approved"
-                      : stageMeta.state === "scheduled"
-                        ? "Scheduled"
-                        : "Pending";
-                const statusLabel =
-                  role === "Admin" && stageMeta.state === "pending"
-                    ? stageMeta.label
-                    : getDisplayRequestLabel(stageMeta, userAction, role);
+                const { stageStatus, statusLabel } = getRequestBadgeMeta(item, role, currentUser);
 
                 return (
                     <TableRow
@@ -1106,9 +1141,11 @@ export function MyRequestsView({
                     <TableCell className="text-foreground/90">
                       <Highlight text={item.clientName || "—"} q={cleanQ} />
                     </TableCell>
-                    <TableCell className="text-foreground/90">
-                      <Highlight text={item.partner || "—"} q={cleanQ} />
-                    </TableCell>
+                    {showPartnerColumn ? (
+                      <TableCell className="text-foreground/90">
+                        <Highlight text={item.partner || "—"} q={cleanQ} />
+                      </TableCell>
+                    ) : null}
                     <TableCell className="text-muted-foreground">
                       {formatDisplayDate(item.disbursedDate || "")}
                     </TableCell>
@@ -1151,16 +1188,20 @@ export function MyRequestsView({
                         {statusLabel}
                       </span>
                     </TableCell>
-                    {role === "Admin" ? (
+                    {showEditColumn ? (
                       <TableCell className="pr-6 text-center">
-                        {stageMeta.state === "scheduled" ? (
+                        {(isAdminRole && stageMeta.state === "scheduled") || (isVerifierRole && stageMeta.stage === APPROVAL_STAGES.VERIFIER_PENDING) ? (
                           <button
                             type="button"
-                            aria-label={`Edit scheduled request for ${recipientName}`}
-                            title="Edit scheduled request"
+                            aria-label={isVerifierRole ? `Edit company allocations for ${recipientName}` : `Edit scheduled request for ${recipientName}`}
+                            title={isVerifierRole ? "Edit company allocations" : "Edit scheduled request"}
                             onClick={(event) => {
                               event.stopPropagation();
-                              onEditScheduled?.(item);
+                              if (isVerifierRole) {
+                                onEditVerifier?.(item);
+                              } else {
+                                onEditScheduled?.(item);
+                              }
                             }}
                             className="fy-focus inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--fy-soft)] hover:text-[var(--fy-text)]"
                           >
@@ -1175,7 +1216,7 @@ export function MyRequestsView({
 
               {shown.length === 0 ? (
                 <TableRow data-empty="true" className="h-[560px] hover:bg-transparent">
-                  <TableCell colSpan={role === "Admin" ? 9 : 8} className="h-[560px] py-12 text-center align-middle whitespace-normal">
+                  <TableCell colSpan={emptyColSpan} className="h-[560px] py-12 text-center align-middle whitespace-normal">
                     <div className="mx-auto flex max-w-xs flex-col items-center gap-2">
                       <span className="grid size-10 place-items-center rounded-full bg-muted text-muted-foreground">
                         {cleanQ ? <Search className="size-4" /> : <ClipboardCheck className="size-4" />}
@@ -1183,24 +1224,20 @@ export function MyRequestsView({
                       <p className="text-sm font-medium text-foreground">
                         {cleanQ
                           ? "No requests match your search"
-                          : tab !== "all"
-                            ? `No ${
-                                tab === "Approved" && role === "Accounts"
-                                  ? "paid"
-                                  : tab === "Pending" && role === "Accounts"
-                                    ? "unpaid"
-                                    : tab.toLowerCase()
-                              } requests`
+                          : hasActiveDropdownFilters
+                            ? "No requests match selected filters"
                             : "No requests yet"}
                       </p>
                       <p className="text-xs text-muted-foreground">
                         {cleanQ
                           ? "Try clearing or updating the search query above."
-                          : role === "Partner"
-                            ? "Requests appear here when Admin assigns an incentive to you."
-                            : role === "MD"
-                              ? "Requests appear here once approved by the assigned Partner."
-                              : "Created incentive requests will appear here."}
+                          : hasActiveDropdownFilters
+                            ? "Try changing or resetting the filters above."
+                            : role === "Partner"
+                              ? "Requests appear here when Admin assigns an incentive to you."
+                              : role === "MD"
+                                ? "Requests appear here once approved by the assigned Partner."
+                                : "Created incentive requests will appear here."}
                       </p>
                     </div>
                   </TableCell>

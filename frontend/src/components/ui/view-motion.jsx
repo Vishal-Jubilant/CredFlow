@@ -7,8 +7,12 @@ export const E_IN = [0.4, 0, 1, 1];
 export const E_INOUT = [0.65, 0, 0.35, 1];
 
 export const viewV = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.07, delayChildren: 0.12 } },
+  hidden: { opacity: 0, y: -18 },
+  show: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.48, ease: E_OUT, staggerChildren: 0.07, delayChildren: 0.12 },
+  },
   exit: { opacity: 0, y: 14, transition: { duration: 0.22, ease: E_IN } },
 };
 
@@ -32,7 +36,7 @@ export const rowV = {
 };
 
 /** Character-by-character upward mask entrance used across main view headers. */
-export function RiseTitle({ text, id, className = "" }) {
+export function RiseTitle({ text, id, className = "", delay = 0.05 }) {
   const safeText = String(text || "");
   const words = safeText.split(" ");
   let n = 0;
@@ -60,7 +64,7 @@ export function RiseTitle({ text, id, className = "" }) {
                   className="inline-block"
                   initial={{ y: "115%" }}
                   animate={{ y: "0%" }}
-                  transition={{ duration: 0.85, ease: E_P4, delay: 0.05 + i * 0.024 }}
+                  transition={{ duration: 0.85, ease: E_P4, delay: delay + i * 0.024 }}
                 >
                   {c}
                 </motion.span>

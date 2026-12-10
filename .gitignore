@@ -1,0 +1,40 @@
+# Python bytecode, virtualenvs, test caches & coverage
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+.coverage
+htmlcov/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+backend/certs/
+
+# Local databases & logs
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.log
+
+# Node / Vite artifacts
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo

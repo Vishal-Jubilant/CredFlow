@@ -3,39 +3,40 @@ import LoginPage from "@/components/login-page";
 import { useTheme } from "@/components/theme-provider";
 import FernlyDashboard from "@/components/ui/fernly-project-dashboard";
 import {
-  buildDefaultAdminUser,
-  clearAuthSession,
-  loadAuthSession,
-  loadWorkspaceUsers,
-  saveAuthSession,
-  saveWorkspaceUsers,
-} from "@/lib/auth";
+  clearAccessToken,
+  fetchCurrentUser,
+  getStoredAccessToken,
+  logoutSession,
+  setUnauthorizedHandler,
+} from "@/lib/api";
 import {
   evaluateRouteAccess,
   getDashboardRouteForUser,
   normalizePathname,
 } from "@/lib/rbac";
+import { clearLegacyDemoStorage } from "@/lib/workflow";
+import { detachPushOnLogout, syncExistingPushSubscription } from "@/lib/push";
 
 const settings = {
   accent: "#1d7347",
   workspaceName: "CredFlow",
-  userName: "Noah Castell",
 };
 
 export default function Demo(props = {}) {
   const s = { ...settings, ...props };
   const { resolvedTheme, setTheme } = useTheme();
   const [accent, setAccent] = useState(s.accent);
-  const adminAccount = useMemo(
-    () => buildDefaultAdminUser(s.userName, s.workspaceName),
-    [s.userName, s.workspaceName]
+  const [workspaceName, setWorkspaceName] = useState(s.workspaceName);
+  const [activeUser, setActiveUser] = useState(null);
+  const [checkingSession, setCheckingSession] = useState(() =>
+    Boolean(getStoredAccessToken())
   );
-
-  const [users, setUsers] = useState(() => loadWorkspaceUsers(adminAccount));
-  const [session, setSession] = useState(() => loadAuthSession(users));
-  const [pathname, setPathname] = useState(() =>
-    typeof window !== "undefined" ? normalizePathname(window.location.pathname) : "/login"
-  );
+  const [pathname, setPathname] = useState(() => {
+    if (typeof window === "undefined") return "/login";
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "requests") return "/requests";
+    return normalizePathname(window.location.pathname);
+  });
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -54,18 +55,39 @@ export default function Demo(props = {}) {
     setPathname(target);
   }, []);
 
-  const handleUsersChange = (updater) => {
-    setUsers((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      saveWorkspaceUsers(next);
-      return next;
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      clearAccessToken();
+      setActiveUser(null);
+      navigate("/login", { replace: true });
     });
-  };
+    return () => setUnauthorizedHandler(null);
+  }, [navigate]);
 
-  const activeUser = useMemo(() => {
-    if (!session?.user) return null;
-    return users.find((u) => u.id === session.user.id) ?? session.user;
-  }, [session, users]);
+  useEffect(() => {
+    clearLegacyDemoStorage();
+    const token = getStoredAccessToken();
+    if (!token) {
+      return undefined;
+    }
+    let cancelled = false;
+    fetchCurrentUser()
+      .then((me) => {
+        if (cancelled) return;
+        setActiveUser(me);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        clearAccessToken();
+        setActiveUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingSession(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const routeResolution = useMemo(() => {
     if (!activeUser) return null;
@@ -75,7 +97,7 @@ export default function Demo(props = {}) {
   const resolvedPathname = routeResolution?.redirectTo ?? pathname;
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || checkingSession) return;
     if (!activeUser) {
       if (normalizePathname(window.location.pathname) !== "/login") {
         window.history.replaceState({}, "", "/login");
@@ -85,30 +107,41 @@ export default function Demo(props = {}) {
     if (routeResolution?.redirectTo && normalizePathname(window.location.pathname) !== routeResolution.redirectTo) {
       window.history.replaceState({}, "", routeResolution.redirectTo);
     }
-  }, [activeUser, pathname, routeResolution]);
+  }, [activeUser, checkingSession, pathname, routeResolution]);
 
-  const handleLogin = (user, remember) => {
+  useEffect(() => {
+    if (!activeUser?.id) return;
+    syncExistingPushSubscription();
+  }, [activeUser?.id]);
+
+  const handleLogin = (user) => {
     const dashboardPath = getDashboardRouteForUser(user);
-    saveAuthSession(user, remember);
-    setSession({ user, remember });
+    setActiveUser(user);
     navigate(dashboardPath, { replace: true });
   };
 
-  const handleLogout = () => {
-    clearAuthSession();
-    setSession(null);
+  const handleLogout = async () => {
+    await detachPushOnLogout();
+    await logoutSession();
+    setActiveUser(null);
     navigate("/login", { replace: true });
   };
 
   const dark = resolvedTheme === "dark";
 
+  if (checkingSession) {
+    return (
+      <div className="grid min-h-[100dvh] w-full place-items-center bg-background text-sm text-muted-foreground">
+        Connecting to CredFlow...
+      </div>
+    );
+  }
+
   if (!activeUser) {
     return (
       <div className="min-h-screen w-full bg-background">
         <LoginPage
-          users={users}
-          adminAccount={adminAccount}
-          workspaceName={s.workspaceName}
+          workspaceName={workspaceName}
           accent={accent}
           theme={dark ? "dark" : "light"}
           onToggleTheme={() => setTheme(dark ? "light" : "dark")}
@@ -123,17 +156,19 @@ export default function Demo(props = {}) {
       <FernlyDashboard
         key={activeUser.id}
         accent={accent}
-        workspaceName={s.workspaceName}
+        workspaceName={workspaceName}
         userName={activeUser.name}
         theme={dark ? "dark" : "light"}
         currentUser={activeUser}
-        users={users}
         pathname={resolvedPathname}
         onNavigate={navigate}
-        onUsersChange={handleUsersChange}
+        onCurrentUserUpdate={setActiveUser}
+        onSettingsMetaChange={(meta) => {
+          if (meta?.workspaceName) setWorkspaceName(meta.workspaceName);
+          if (meta?.accent) setAccent(meta.accent);
+        }}
         onLogout={handleLogout}
         onThemeChange={setTheme}
-        onAccentChange={setAccent}
       />
     </div>
   );

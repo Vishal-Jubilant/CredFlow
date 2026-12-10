@@ -14,7 +14,9 @@ import {
 import {
   computeDailyIntShareReward,
   formatNumericDate,
+  formatRatePctValue,
   getDailyIntTierRate,
+  getDefaultRatePctForType,
 } from "@/lib/workflow";
 
 const formatINR = (value) =>
@@ -170,7 +172,7 @@ function ExpandableAllocationCard({
                         Applied Rate
                       </span>
                       <span className="mt-0.5 block font-mono text-[13px] font-semibold tabular-nums text-foreground">
-                        {baseRatePct.toFixed(2)}%
+                        {formatRatePctValue(baseRatePct)}%
                       </span>
                     </div>
                     <div className="rounded-lg border border-[color-mix(in_srgb,var(--fy-600)_26%,transparent)] bg-[color-mix(in_srgb,var(--fy-soft)_65%,var(--card))] px-3 py-2">
@@ -215,10 +217,12 @@ export function IncentiveRecordDetailModal({ record, onClose }) {
   const allocs = Array.isArray(record?.allocations) ? record.allocations : [];
   const isDailyInt = record?.incentiveType === "Daily Int";
   const statusMeta = STATUS_META[record?.state] ?? STATUS_META.paid;
-  const baseRatePct = Number(record?.ratePct ?? (isDailyInt ? 2.5 : 0.05));
+  const baseRatePct = Number(
+    record?.ratePct ?? (isDailyInt ? 2.5 : getDefaultRatePctForType(record?.incentiveType))
+  );
   const rateBadge = isDailyInt
     ? `${baseRatePct.toFixed(1)}% Int`
-    : `${baseRatePct.toFixed(2)}%`;
+    : `${formatRatePctValue(baseRatePct)}%`;
 
   const detailItems = [
     {

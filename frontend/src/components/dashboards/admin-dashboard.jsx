@@ -1,24 +1,103 @@
 import { useMemo } from "react";
-import { Shield, Users } from "lucide-react";
-import { RoleBadge } from "@/components/role-badge";
 import {
   DashBarChart,
-  DashCard,
   DashGauge,
+  DashIncentiveSummaryGrid,
   DashQueueCard,
-  DashStatCard,
   DashViewHead,
+  computeRoleIncentiveSummary,
   formatDisplayDate,
-  formatINR,
   getFirstName,
   isDeclinedStage,
   isPaidStage,
   matchesDashboardQuery,
-  sumPrincipal,
-  sumReward,
 } from "@/components/dashboards/dashboard-shared";
-import { USER_ROLES } from "@/lib/auth";
 import { APPROVAL_STAGES, getStageMeta } from "@/lib/workflow";
+
+const STAGE_RANK_BY_KEY = {
+  [APPROVAL_STAGES.VERIFIER_SCHEDULED]: 0,
+  [APPROVAL_STAGES.VERIFIER_PENDING]: 1,
+  [APPROVAL_STAGES.VERIFIER_DECLINED]: 1,
+  [APPROVAL_STAGES.PARTNER_PENDING]: 2,
+  [APPROVAL_STAGES.PARTNER_DECLINED]: 2,
+  [APPROVAL_STAGES.MD_PENDING]: 3,
+  [APPROVAL_STAGES.MD_DECLINED]: 3,
+  [APPROVAL_STAGES.ACCOUNTS_PENDING]: 4,
+  [APPROVAL_STAGES.ACCOUNTS_DECLINED]: 4,
+  [APPROVAL_STAGES.ACCOUNTS_PAID]: 5,
+  [APPROVAL_STAGES.MD_APPROVED]: 5,
+};
+
+const PIPELINE_STAGE_DEFS = [
+  {
+    key: "verifier",
+    label: "Verifier",
+    minApprovedRank: 2,
+    declinedStage: APPROVAL_STAGES.VERIFIER_DECLINED,
+    actionKey: "verifierAction",
+  },
+  {
+    key: "partner",
+    label: "Partner",
+    minApprovedRank: 3,
+    declinedStage: APPROVAL_STAGES.PARTNER_DECLINED,
+    actionKey: "partnerAction",
+  },
+  {
+    key: "md",
+    label: "MD",
+    minApprovedRank: 4,
+    declinedStage: APPROVAL_STAGES.MD_DECLINED,
+    actionKey: "mdAction",
+  },
+  {
+    key: "accounts",
+    label: "Accounts",
+    minApprovedRank: 5,
+    declinedStage: APPROVAL_STAGES.ACCOUNTS_DECLINED,
+    actionKey: "accountsAction",
+  },
+];
+
+/**
+ * Computes per-stage Approved and Declined counts across Verifier, Partner, MD, and Accounts.
+ */
+function buildPipelineStageBars(incentives) {
+  return PIPELINE_STAGE_DEFS.map((def) => {
+    let approved = 0;
+    let declined = 0;
+    for (const item of incentives) {
+      const stage = item?.approval?.stage;
+      const rank = STAGE_RANK_BY_KEY[stage] ?? 0;
+      const actionStatus = item?.approval?.[def.actionKey]?.status;
+      if (actionStatus === "approved" || rank >= def.minApprovedRank) {
+        approved += 1;
+      } else if (actionStatus === "declined" || stage === def.declinedStage) {
+        declined += 1;
+      }
+    }
+    return {
+      key: def.key,
+      label: def.label,
+      segments: [
+        {
+          key: "approved",
+          label: "Approved",
+          value: approved,
+          barClassName: "bg-[var(--fy-700)]",
+          dotClassName: "bg-[var(--fy-700)]",
+        },
+        {
+          key: "declined",
+          label: "Declined",
+          value: declined,
+          barClassName: "fy-hatch",
+          dotClassName: "fy-sw-hatch",
+        },
+      ],
+    };
+  });
+}
 
 /**
  * Dedicated full-governance workspace dashboard rendered exclusively for the Admin role.
@@ -26,12 +105,15 @@ import { APPROVAL_STAGES, getStageMeta } from "@/lib/workflow";
 export function AdminDashboardView({
   q,
   incentives,
-  workspaceUsers,
   currentUser,
   onGo,
-  onDialog,
   onOpenIncentive,
 }) {
+  const summary = useMemo(
+    () => computeRoleIncentiveSummary(incentives, currentUser),
+    [incentives, currentUser]
+  );
+
   const filteredIncentives = useMemo(
     () => incentives.filter((item) => matchesDashboardQuery(item, q)),
     [incentives, q]
@@ -70,32 +152,12 @@ export function AdminDashboardView({
       declined,
       activePipelineCount,
       settledPct,
-      totalPrincipal: sumPrincipal(incentives),
-      totalReward: sumReward(incentives),
-      paidReward: sumReward(paid),
-      pipelineReward: sumReward([...scheduled, ...verifier, ...partner, ...md, ...accounts]),
     };
   }, [incentives]);
 
   const pipelineBars = useMemo(
-    () => [
-      { key: "verifier", label: "Verifier", value: metrics.verifier.length, tone: "light" },
-      { key: "partner", label: "Partner", value: metrics.partner.length, tone: "dark" },
-      { key: "md", label: "MD", value: metrics.md.length, tone: "light" },
-      { key: "accounts", label: "Accounts", value: metrics.accounts.length, tone: "amber" },
-      { key: "paid", label: "Paid", value: metrics.paid.length, tone: "dark" },
-      { key: "declined", label: "Declined", value: metrics.declined.length, tone: "rose" },
-    ],
-    [metrics]
-  );
-
-  const roleBreakdown = useMemo(
-    () =>
-      USER_ROLES.map((roleName) => ({
-        role: roleName,
-        count: workspaceUsers.filter((u) => u?.role === roleName).length,
-      })),
-    [workspaceUsers]
+    () => buildPipelineStageBars(incentives),
+    [incentives]
   );
 
   const getAdminStagePill = (item) => {
@@ -122,51 +184,20 @@ export function AdminDashboardView({
         headingId="fy-h-dashboard"
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 xl:gap-4">
-        <DashStatCard
-          hero
-          title="Total Incentives"
-          value={incentives.length}
-          pill={formatINR(metrics.totalReward)}
-          note="Total net commission across workspace"
-          actionLabel="Open Incentive ledger"
-          onOpen={() => onGo("incentive")}
-        />
-        <DashStatCard
-          title="Active Pipeline"
-          value={metrics.activePipelineCount}
-          pill={formatINR(metrics.pipelineReward)}
-          note="Across Verifier, Partner, MD & Accounts"
-          actionLabel="Open My Requests"
-          onOpen={() => onGo("request")}
-        />
-        <DashStatCard
-          title="Paid Disbursals"
-          value={metrics.paidReward}
-          currency
-          pill={`${metrics.paid.length} settled`}
-          note={`${metrics.declined.length} declined across stages`}
-          actionLabel="View settled payouts"
-          onOpen={() => onGo("incentive")}
-        />
-        <DashStatCard
-          title="Workspace Users"
-          value={workspaceUsers.length}
-          pill={`${roleBreakdown.filter((r) => r.count > 0).length} active roles`}
-          note="Role-based portal accounts"
-          actionLabel="Manage Users"
-          onOpen={() => onGo("users")}
-        />
-      </div>
+      <DashIncentiveSummaryGrid summary={summary} onGo={onGo} />
 
       <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-12 xl:mt-4 xl:gap-4">
         <div className="md:col-span-7">
           <DashBarChart
             title="Live Approval Pipeline"
-            subtitle="Submission volume grouped by current approval or payout stage."
+            subtitle="Approved and declined counts across each approval stage."
             items={pipelineBars}
             valueFormatter={(v) => `${v} ${v === 1 ? "record" : "records"}`}
-            emptyHint="Create an incentive record to start tracking pipeline throughput."
+            barVariant="capsule"
+            showSegmentLegend
+            showTooltipItemLabel={false}
+            clickToReveal
+            emptyHint="Review incentive records to populate stage approval and decline metrics."
           />
         </div>
 
@@ -200,111 +231,22 @@ export function AdminDashboardView({
         </div>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-12 xl:mt-4 xl:gap-4">
-        <div className="md:col-span-12 xl:col-span-6">
-          <DashQueueCard
-            title="Recent Incentive Submissions"
-            subtitle="Click any incentive to inspect share allocations and approval timestamps."
-            badgeText={`${filteredIncentives.length} total`}
-            items={filteredIncentives.slice(0, 6)}
-            q={q}
-            emptyTitle="No incentive records yet"
-            emptyDesc="Click New Incentive above to create and submit an allocation for verification."
-            getBadge={getAdminStagePill}
-            renderMeta={(item) =>
-              `Recipient: ${item.recipient || "—"} · Partner: ${item.partner || "—"} · ${formatDisplayDate(item.disbursedDate)}`
-            }
-            onSelectItem={(item) => onOpenIncentive(item)}
-            actionLabel="Open detail"
-          />
-        </div>
-
-        <DashCard label="Role directory breakdown" className="flex flex-col justify-between md:col-span-6 xl:col-span-3">
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[18px] font-medium tracking-[-0.02em]">Role Directory</h2>
-              <button
-                type="button"
-                onClick={() => onGo("users")}
-                className="fy-focus inline-flex items-center gap-1 rounded-full bg-[var(--fy-soft)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--fy-text)] transition-colors hover:brightness-95"
-              >
-                <Users className="size-3.5" />
-                Manage
-              </button>
-            </div>
-            <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-              Active accounts per RBAC role.
-            </p>
-
-            <ul className="mt-4 grid gap-2">
-              {roleBreakdown.map((item) => (
-                <li
-                  key={item.role}
-                  className="flex items-center justify-between rounded-xl border border-border/75 bg-muted/40 px-3 py-2"
-                >
-                  <RoleBadge role={item.role} />
-                  <span className="font-mono text-[13px] font-semibold tabular-nums text-foreground">
-                    {item.count}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onGo("users")}
-            className="fy-ghost fy-focus mt-4 inline-flex h-10 w-full items-center justify-center rounded-full text-[13px] font-semibold"
-          >
-            Open User Management
-          </button>
-        </DashCard>
-
-        <DashCard
-          label="Admin quick controls"
-          className="fy-swirl flex flex-col justify-between md:col-span-6 xl:col-span-3"
-        >
-          <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#dff5e7]">
-              <Shield className="size-3.5" />
-              Admin Governance
-            </span>
-            <h2 className="mt-3 text-[20px] font-semibold tracking-[-0.025em] text-white">
-              {formatINR(metrics.totalPrincipal)}
-            </h2>
-            <p className="mt-0.5 text-[13px] text-[#cbead6]">
-              Total principal tracked across workspace loans
-            </p>
-          </div>
-
-          <div className="my-4 grid gap-2 rounded-2xl bg-black/20 p-3.5 text-[12.5px] text-[#e6f6ec]">
-            <div className="flex items-center justify-between">
-              <span>Pending Requests</span>
-              <span className="font-semibold tabular-nums">{metrics.activePipelineCount}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Settled Payouts</span>
-              <span className="font-semibold tabular-nums">{metrics.paid.length}</span>
-            </div>
-          </div>
-
-          <div className="grid gap-2">
-            <button
-              type="button"
-              onClick={() => onDialog("incentive")}
-              className="fy-focus inline-flex h-10 w-full items-center justify-center rounded-full bg-[#f1f8f3] text-[13px] font-semibold text-[var(--fy-950)] transition-colors hover:bg-white"
-            >
-              + Create Incentive
-            </button>
-            <button
-              type="button"
-              onClick={() => onGo("request")}
-              className="fy-focus inline-flex h-10 w-full items-center justify-center rounded-full bg-white/15 text-[13px] font-semibold text-white transition-colors hover:bg-white/25"
-            >
-              Inspect All Requests
-            </button>
-          </div>
-        </DashCard>
+      <div className="mt-3 xl:mt-4">
+        <DashQueueCard
+          title="Recent Incentive Submissions"
+          subtitle="Click any incentive to inspect share allocations and approval timestamps."
+          badgeText={`${filteredIncentives.length} total`}
+          items={filteredIncentives.slice(0, 6)}
+          q={q}
+          emptyTitle="No incentive records yet"
+          emptyDesc="Click New Incentive in the Incentive section to create and submit an allocation for verification."
+          getBadge={getAdminStagePill}
+          renderMeta={(item) =>
+            `Recipient: ${item.recipient || "—"} · Partner: ${item.partner || "—"} · ${formatDisplayDate(item.disbursedDate)}`
+          }
+          onSelectItem={(item) => onOpenIncentive(item)}
+          actionLabel="Open detail"
+        />
       </div>
     </>
   );

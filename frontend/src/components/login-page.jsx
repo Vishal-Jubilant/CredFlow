@@ -21,10 +21,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CredFlowLogo } from "@/components/credflow-logo";
-import { authenticateUser } from "@/lib/auth";
+import { loginWithPassword } from "@/lib/api";
 
 export default function LoginPage({
-  users,
   workspaceName = "CredFlow",
   accent = "#1d7347",
   theme = "light",
@@ -34,6 +33,7 @@ export default function LoginPage({
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
   const [showHelp, setShowHelp] = useState(false);
@@ -50,8 +50,9 @@ export default function LoginPage({
     );
   };
 
-  const handleSubmit = (event) => {
-    event.preventDefault();
+  const handleSubmit = async (event) => {
+    event?.preventDefault?.();
+    if (submitting) return;
     const cleanId = identifier.trim();
     const nextErrors = {};
 
@@ -70,20 +71,26 @@ export default function LoginPage({
       return;
     }
 
-    const matchedUser = authenticateUser(users, cleanId, password);
-    if (!matchedUser) {
-      setFieldErrors({
-        identifier: undefined,
-        password: "Invalid Email ID / Emp Code or password.",
-      });
-      setError("Invalid Email ID / Emp Code or password.");
-      passwordInputRef.current?.focus();
-      return;
-    }
-
+    setSubmitting(true);
     setFieldErrors({});
     setError(null);
-    onLogin(matchedUser, true);
+    try {
+      const authenticatedUser = await loginWithPassword(cleanId, password, true);
+      onLogin(authenticatedUser, true);
+    } catch (err) {
+      const msg =
+        err?.status === 401
+          ? "Invalid Email ID / Emp Code or password."
+          : err?.message || "Unable to sign in. Please try again.";
+      setFieldErrors({
+        identifier: undefined,
+        password: err?.status === 401 ? msg : undefined,
+      });
+      setError(msg);
+      passwordInputRef.current?.focus();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const fieldShell = (hasError) =>
@@ -97,7 +104,7 @@ export default function LoginPage({
 
   return (
     <div
-      className={`fy-root ${dark ? "fy-dark" : ""} relative flex min-h-[100dvh] w-full flex-col justify-between overflow-x-hidden bg-background p-4 text-foreground sm:p-6 lg:p-8`}
+      className={`fy-root ${dark ? "fy-dark" : ""} relative flex min-h-[100dvh] w-full flex-col justify-between overflow-x-hidden bg-background p-3 text-foreground min-[400px]:p-4 sm:p-6 lg:p-8`}
       style={{ "--fy-a": accent }}
     >
       <div
@@ -158,7 +165,7 @@ export default function LoginPage({
             </aside>
 
             {/* Right Sign-In Form */}
-            <div className="flex flex-col justify-center p-5 sm:p-9 lg:px-12 lg:py-10">
+            <div className="flex flex-col justify-center p-4 min-[400px]:p-5 sm:p-9 lg:px-12 lg:py-10">
               <div className="mx-auto w-full max-w-[420px]">
               <CardHeader className="gap-1.5 px-0 pb-5 sm:pb-6">
                 <div className="mb-1 flex items-center gap-2 lg:hidden">
@@ -176,7 +183,14 @@ export default function LoginPage({
               </CardHeader>
 
               <CardContent className="px-0">
-                <form noValidate onSubmit={handleSubmit} className="space-y-4">
+                <div
+                  className="space-y-4"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && e.target?.tagName === "INPUT") {
+                      handleSubmit(e);
+                    }
+                  }}
+                >
                   <div className="grid gap-1.5">
                     <Label
                       htmlFor={`${formId}-identifier`}
@@ -193,12 +207,18 @@ export default function LoginPage({
                       <Input
                         ref={idInputRef}
                         id={`${formId}-identifier`}
-                        name="identifier"
+                        name="fy-login-identifier"
                         type="text"
-                        required
                         aria-required="true"
                         aria-invalid={Boolean(fieldErrors.identifier)}
-                        autoComplete="username"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-bwignore="true"
+                        data-form-type="other"
                         placeholder="Enter email ID or emp code"
                         value={identifier}
                         onChange={(e) => {
@@ -239,19 +259,31 @@ export default function LoginPage({
                       <Input
                         ref={passwordInputRef}
                         id={`${formId}-password`}
-                        name="password"
-                        type={showPassword ? "text" : "password"}
-                        required
+                        name="fy-login-password"
+                        type="text"
                         aria-required="true"
                         aria-invalid={Boolean(fieldErrors.password)}
-                        autoComplete="current-password"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-bwignore="true"
+                        data-form-type="other"
                         placeholder="Enter password"
                         value={password}
+                        onCopy={(e) => {
+                          if (!showPassword) e.preventDefault();
+                        }}
+                        onCut={(e) => {
+                          if (!showPassword) e.preventDefault();
+                        }}
                         onChange={(e) => {
                           setPassword(e.target.value);
                           clearFieldError("password");
                         }}
-                        className={`${innerInputCls} pr-2`}
+                        className={`${innerInputCls} pr-2 ${!showPassword ? "fy-masked-secret" : ""}`}
                       />
                       <button
                         type="button"
@@ -293,13 +325,15 @@ export default function LoginPage({
                   ) : null}
 
                   <Button
-                    type="submit"
-                    className="fy-primary fy-focus h-11 w-full gap-2 rounded-xl border-0 text-[14.5px] font-semibold text-[#f2f8f4] shadow-[0_6px_18px_-6px_color-mix(in_srgb,var(--fy-950)_55%,transparent)]"
+                    type="button"
+                    onClick={handleSubmit}
+                    disabled={submitting}
+                    className="fy-primary fy-focus h-11 w-full gap-2 rounded-xl border-0 text-[14.5px] font-semibold text-[#f2f8f4] shadow-[0_6px_18px_-6px_color-mix(in_srgb,var(--fy-950)_55%,transparent)] disabled:opacity-70"
                   >
-                    Sign in
+                    {submitting ? "Signing in..." : "Sign in"}
                     <ArrowRight className="size-4" strokeWidth={2.1} />
                   </Button>
-                </form>
+                </div>
               </CardContent>
               </div>
             </div>
