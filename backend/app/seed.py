@@ -8,6 +8,16 @@ from app.security import hash_password
 
 DEFAULT_SEED_USERS = (
     {
+        "name": "Admin",
+        "emp_code": "Admin",
+        "email": "admin@credflow.app",
+        "password": "Admin@123",
+        "role": Role.ADMIN,
+        "tint": "#f4c9b4",
+        "state": "done",
+        "task": "Admin · Admin",
+    },
+    {
         "name": "Noah Castell",
         "emp_code": "EMP001",
         "email": "noah@credflow.app",
@@ -30,8 +40,9 @@ DEFAULT_SEED_USERS = (
 )
 
 
-async def ensure_seeded_defaults(db: AsyncSession) -> None:
+async def ensure_seeded_defaults(db: AsyncSession) -> list[dict]:
     """Idempotently seed default admin accounts and workspace settings."""
+    created_users: list[dict] = []
     for entry in DEFAULT_SEED_USERS:
         result = await db.execute(
             select(User).where(
@@ -41,7 +52,7 @@ async def ensure_seeded_defaults(db: AsyncSession) -> None:
                 )
             )
         )
-        if result.scalar_one_or_none() is None:
+        if result.scalars().first() is None:
             db.add(
                 User(
                     name=entry["name"],
@@ -54,16 +65,18 @@ async def ensure_seeded_defaults(db: AsyncSession) -> None:
                     task=entry["task"],
                 )
             )
+            created_users.append(entry)
 
     result = await db.execute(select(WorkspaceSetting).where(WorkspaceSetting.id == 1))
-    if result.scalar_one_or_none() is None:
+    if result.scalars().first() is None:
         db.add(WorkspaceSetting(id=1))
     await db.commit()
+    return created_users
 
 
-async def seed():
+async def seed() -> list[dict]:
     async with SessionLocal() as db:
-        await ensure_seeded_defaults(db)
+        return await ensure_seeded_defaults(db)
 
 
 if __name__ == "__main__":

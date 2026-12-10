@@ -29,4 +29,4 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 3501
 API docs: https://127.0.0.1:3501/docs
 Health: https://127.0.0.1:3501/api/health
 
-Default admin: `noah@credflow.app` / `Admin@123`
+Default admin: Emp Code `Admin` (or `admin@credflow.app`) / `Admin@123`

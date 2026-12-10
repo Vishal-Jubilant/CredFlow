@@ -652,3 +652,44 @@ async def test_verifier_allocation_edit_and_approve_flow(client: AsyncClient) ->
     partner_item = next(row for row in partner_items if row["id"] == inc_id)
     assert partner_item["amount"] == 300000.0
     assert partner_item["approval"]["verifierEdit"]["by"]["name"] == "Verifier One"
+
+
+@pytest.mark.asyncio
+async def test_seed_creates_default_admin_login_idempotently() -> None:
+    from sqlalchemy import select
+    from app.seed import ensure_seeded_defaults
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def override_get_db() -> AsyncIterator[AsyncSession]:
+        async with session_factory() as session:
+            yield session
+
+    async with session_factory() as session:
+        created_first = await ensure_seeded_defaults(session)
+        assert any(u["emp_code"] == "Admin" and u["role"] == Role.ADMIN for u in created_first)
+        created_second = await ensure_seeded_defaults(session)
+        assert created_second == []
+        admins = (await session.execute(select(User).where(User.emp_code == "Admin"))).scalars().all()
+        assert len(admins) == 1
+        assert admins[0].role == Role.ADMIN
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
+            res_emp = await test_client.post("/api/auth/login", json={"identifier": "Admin", "password": "Admin@123"})
+            assert res_emp.status_code == 200, res_emp.text
+            me = await test_client.get("/api/auth/me", headers=auth(res_emp.json()["access_token"]))
+            assert me.status_code == 200
+            assert me.json()["role"] == "Admin"
+            assert me.json()["emp_code"] == "Admin"
+
+            res_email = await test_client.post("/api/auth/login", json={"identifier": "admin@credflow.app", "password": "Admin@123"})
+            assert res_email.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()

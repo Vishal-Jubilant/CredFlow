@@ -354,7 +354,12 @@ async def _verify_and_create_tables_and_seed() -> None:
             info(f"All tables already exist: {', '.join(existing_before)}")
 
     info("Ensuring default admin account & workspace settings are seeded...")
-    await seed()
+    created_users = await seed() or []
+    for entry in created_users:
+        info(
+            f"Created default {entry['role'].value} user -> "
+            f"Emp Code: {entry['emp_code']} | Email: {entry['email']}"
+        )
     await engine.dispose()
     info("Database check, table verification, and seeding complete.")
 
