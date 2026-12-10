@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import datetime as dt
 import importlib.metadata
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -234,19 +236,94 @@ def step1b_ensure_packages(force_install: bool = False) -> None:
 # ---------------------------------------------------------------------------
 # Step 2: Database Connectivity, Database Creation, Table Creation & Seeding
 # ---------------------------------------------------------------------------
-def _ensure_env_file() -> None:
-    if ENV_FILE.exists():
-        return
-    warn("backend/.env not found. Creating default development .env...")
-    ENV_FILE.write_text(
-        "APP_NAME=CredFlow API\n"
-        "APP_ENV=development\n"
-        "SECRET_KEY=change-this-in-production\n"
-        "ACCESS_TOKEN_EXPIRE_MINUTES=1440\n"
-        "DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/credflow\n"
-        "CORS_ORIGINS=https://localhost:3500,https://127.0.0.1:3500\n",
-        encoding="utf-8",
+def _generate_vapid_keypair() -> tuple[str, str]:
+    """Generate a URL-safe base64 VAPID P-256 keypair (RFC 8292)."""
+    from cryptography.hazmat.primitives import serialization
+    from py_vapid import Vapid
+
+    vapid = Vapid()
+    vapid.generate_keys()
+    public_bytes = vapid.public_key.public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint,
     )
+    private_bytes = vapid.private_key.private_numbers().private_value.to_bytes(32, "big")
+    public_key = base64.urlsafe_b64encode(public_bytes).rstrip(b"=").decode("ascii")
+    private_key = base64.urlsafe_b64encode(private_bytes).rstrip(b"=").decode("ascii")
+    return public_key, private_key
+
+
+def _parse_env_map(lines: list[str]) -> dict[str, str]:
+    env_map: dict[str, str] = {}
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        env_map[key.strip()] = value.strip().strip('"').strip("'")
+    return env_map
+
+
+def _upsert_env_lines(lines: list[str], updates: dict[str, str]) -> list[str]:
+    remaining = dict(updates)
+    next_lines: list[str] = []
+    for raw in lines:
+        stripped = raw.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key = stripped.split("=", 1)[0].strip()
+            if key in remaining:
+                next_lines.append(f"{key}={remaining.pop(key)}")
+                continue
+        next_lines.append(raw)
+    for key, value in remaining.items():
+        next_lines.append(f"{key}={value}")
+    return next_lines
+
+
+def _ensure_env_file() -> None:
+    if not ENV_FILE.exists():
+        warn("backend/.env not found. Creating default development .env...")
+        secret_key = secrets.token_urlsafe(32)
+        env_lines = [
+            "APP_NAME=CredFlow API",
+            "APP_ENV=development",
+            f"SECRET_KEY={secret_key}",
+            "ACCESS_TOKEN_EXPIRE_MINUTES=1440",
+            "DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/credflow",
+            "CORS_ORIGINS=https://localhost:3500,https://127.0.0.1:3500",
+        ]
+        try:
+            vapid_public, vapid_private = _generate_vapid_keypair()
+            env_lines.extend([
+                f"VAPID_PUBLIC_KEY={vapid_public}",
+                f"VAPID_PRIVATE_KEY={vapid_private}",
+                "VAPID_SUBJECT=mailto:admin@credflow.app",
+            ])
+        except Exception as exc:
+            warn(f"Could not generate VAPID keys automatically ({exc}); Web Push stays disabled.")
+        ENV_FILE.write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+        info(f"Created {ENV_FILE} with generated SECRET_KEY and VAPID push keys.")
+        return
+
+    lines = ENV_FILE.read_text(encoding="utf-8").splitlines()
+    env_map = _parse_env_map(lines)
+    updates: dict[str, str] = {}
+    if not env_map.get("SECRET_KEY"):
+        updates["SECRET_KEY"] = secrets.token_urlsafe(32)
+    if not env_map.get("VAPID_PUBLIC_KEY") or not env_map.get("VAPID_PRIVATE_KEY"):
+        try:
+            vapid_public, vapid_private = _generate_vapid_keypair()
+            updates["VAPID_PUBLIC_KEY"] = vapid_public
+            updates["VAPID_PRIVATE_KEY"] = vapid_private
+            if not env_map.get("VAPID_SUBJECT"):
+                updates["VAPID_SUBJECT"] = "mailto:admin@credflow.app"
+        except Exception as exc:
+            warn(f"Could not generate missing VAPID keys ({exc}); Web Push stays disabled.")
+
+    if updates:
+        merged = _upsert_env_lines(lines, updates)
+        ENV_FILE.write_text("\n".join(merged) + "\n", encoding="utf-8")
+        info(f"Updated {ENV_FILE} with missing keys: {', '.join(sorted(updates.keys()))}.")
 
 
 async def _ensure_postgres_database_exists(database_url: str) -> None:

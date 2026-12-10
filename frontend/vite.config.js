@@ -7,10 +7,16 @@ import tailwindcss from "@tailwindcss/vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const certDir = path.resolve(__dirname, "../backend/certs");
-const httpsConfig = {
-  cert: fs.readFileSync(path.join(certDir, "credflow-server.pem")),
-  key: fs.readFileSync(path.join(certDir, "credflow-server-key.pem")),
-};
+const certPath = path.join(certDir, "credflow-server.pem");
+const keyPath = path.join(certDir, "credflow-server-key.pem");
+const httpsConfig =
+  fs.existsSync(certPath) && fs.existsSync(keyPath)
+    ? {
+        cert: fs.readFileSync(certPath),
+        key: fs.readFileSync(keyPath),
+      }
+    : undefined;
+const apiTarget = httpsConfig ? "https://127.0.0.1:3501" : "http://127.0.0.1:3501";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -21,12 +27,12 @@ export default defineConfig({
   },
   server: {
     host: true,
-    https: httpsConfig,
+    ...(httpsConfig ? { https: httpsConfig } : {}),
     port: 3500,
     allowedHosts: true,
     proxy: {
       "/api": {
-        target: "https://127.0.0.1:3501",
+        target: apiTarget,
         changeOrigin: true,
         secure: false,
       },
@@ -34,12 +40,12 @@ export default defineConfig({
   },
   preview: {
     host: true,
-    https: httpsConfig,
+    ...(httpsConfig ? { https: httpsConfig } : {}),
     port: 3500,
     allowedHosts: true,
     proxy: {
       "/api": {
-        target: "https://127.0.0.1:3501",
+        target: apiTarget,
         changeOrigin: true,
         secure: false,
       },

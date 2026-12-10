@@ -693,3 +693,44 @@ async def test_seed_creates_default_admin_login_idempotently() -> None:
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()
+
+
+def test_ensure_env_file_generates_secret_and_vapid_keys(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    from pathlib import Path
+    from py_vapid import Vapid
+
+    repo_root = str(Path(__file__).resolve().parents[2])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    import start
+
+    env_path = tmp_path / ".env"
+    monkeypatch.setattr(start, "ENV_FILE", env_path)
+
+    # 1. Fresh creation generates SECRET_KEY and valid VAPID keys.
+    start._ensure_env_file()
+    created_map = start._parse_env_map(env_path.read_text(encoding="utf-8").splitlines())
+    assert created_map["SECRET_KEY"] and created_map["SECRET_KEY"] != "change-this-in-production"
+    assert len(created_map["VAPID_PUBLIC_KEY"]) == 87
+    assert len(created_map["VAPID_PRIVATE_KEY"]) == 43
+    assert created_map["VAPID_SUBJECT"] == "mailto:admin@credflow.app"
+    Vapid.from_string(created_map["VAPID_PRIVATE_KEY"])
+
+    # 2. Repeated run leaves existing keys untouched.
+    original_content = env_path.read_text(encoding="utf-8")
+    start._ensure_env_file()
+    assert env_path.read_text(encoding="utf-8") == original_content
+
+    # 3. Existing .env missing VAPID keys backfills them without altering DATABASE_URL.
+    env_path.write_text(
+        "SECRET_KEY=custom-secret\nDATABASE_URL=postgresql+asyncpg://postgres:1234@localhost:5432/credflow\n",
+        encoding="utf-8",
+    )
+    start._ensure_env_file()
+    backfilled = start._parse_env_map(env_path.read_text(encoding="utf-8").splitlines())
+    assert backfilled["SECRET_KEY"] == "custom-secret"
+    assert backfilled["DATABASE_URL"] == "postgresql+asyncpg://postgres:1234@localhost:5432/credflow"
+    assert len(backfilled["VAPID_PUBLIC_KEY"]) == 87
+    assert len(backfilled["VAPID_PRIVATE_KEY"]) == 43
+    assert backfilled["VAPID_SUBJECT"] == "mailto:admin@credflow.app"
