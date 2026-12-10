@@ -2695,17 +2695,18 @@ function UserDetailsDialog({ user, currentUserId, onClose, onEdit, onDelete }) {
     </motion.div>);
 }
 
-function ConfirmDeleteDialog({ title, subject, detail, onClose, onConfirm }) {
+function ConfirmDeleteDialog({ title, subtitle = "This action is permanent and cannot be undone.", subject, detail, confirmLabel = "Delete", onClose, onConfirm }) {
+    const [deleting, setDeleting] = useState(false);
     const boxRef = useRef(null);
     const id = useId();
     useEffect(() => {
         const prev = document.activeElement;
-        boxRef.current?.querySelector("[data-confirm-delete]")?.focus();
+        boxRef.current?.querySelector("[data-cancel-delete]")?.focus();
         const key = (e) => {
-            if (e.key === "Escape")
+            if (e.key === "Escape" && !deleting)
                 onClose();
             if (e.key === "Tab" && boxRef.current) {
-                const els = [...boxRef.current.querySelectorAll("button:not([disabled])")];
+                const els = [...boxRef.current.querySelectorAll("button:not([disabled]):not([tabindex='-1'])")];
                 const first = els[0];
                 const last = els[els.length - 1];
                 if (e.shiftKey && document.activeElement === first) {
@@ -2723,31 +2724,58 @@ function ConfirmDeleteDialog({ title, subject, detail, onClose, onConfirm }) {
             document.removeEventListener("keydown", key);
             prev?.focus?.();
         };
-    }, [onClose]);
+    }, [deleting, onClose]);
 
-    return (<motion.div className="fixed inset-0 z-[60] grid place-items-center p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <button type="button" tabIndex={-1} aria-label="Close dialog" className="absolute inset-0 cursor-default bg-black/45 backdrop-blur-[4px]" onClick={onClose}/>
-      <motion.div ref={boxRef} role="alertdialog" aria-modal="true" aria-labelledby={`${id}-title`} initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.16 } }} transition={{ duration: 0.25, ease: E_OUT }} className="relative grid w-full max-w-[400px] gap-4 rounded-[22px] border border-border bg-card p-6 text-foreground shadow-[0_28px_70px_-20px_rgb(13_24_17/0.4)]">
-        <div className="flex items-start gap-3">
-          <span className="grid size-10 flex-none place-items-center rounded-xl bg-[var(--fy-rose-bg)] text-[var(--fy-rose)]">
-            <Trash2 className="size-4.5" strokeWidth={1.9}/>
-          </span>
-          <div className="min-w-0">
-            <h2 id={`${id}-title`} className="text-[17px] font-semibold tracking-[-0.02em] text-foreground">
-              {title}
-            </h2>
-            <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">
-              Remove <span className="font-semibold text-foreground">{subject}</span> {detail} This action cannot be undone.
-            </p>
+    const handleConfirm = async () => {
+        if (deleting)
+            return;
+        setDeleting(true);
+        try {
+            await onConfirm?.();
+        }
+        finally {
+            setDeleting(false);
+        }
+    };
+
+    return (<motion.div className="fixed inset-0 z-[60] grid place-items-center p-3.5 sm:p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <button type="button" tabIndex={-1} aria-label="Close dialog" className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[5px]" onClick={() => { if (!deleting) onClose(); }}/>
+      <motion.div ref={boxRef} role="alertdialog" aria-modal="true" aria-labelledby={`${id}-title`} initial={{ opacity: 0, y: 14, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.16 } }} transition={{ duration: 0.24, ease: E_OUT }} className="relative w-full max-w-[420px] overflow-hidden rounded-[24px] border border-border/90 bg-card text-foreground shadow-[0_32px_80px_-20px_rgb(10_18_13/0.46)]">
+        <div className="relative px-5 pt-5 pb-3.5 sm:px-6 sm:pt-6">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-[radial-gradient(85%_90%_at_25%_0%,color-mix(in_srgb,var(--fy-rose)_15%,transparent),transparent_75%)]"/>
+          <div className="relative flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <span className="grid size-11 flex-none place-items-center rounded-2xl border border-[color-mix(in_srgb,var(--fy-rose)_28%,transparent)] bg-[var(--fy-rose-bg)] text-[var(--fy-rose)] shadow-[0_0_0_4px_color-mix(in_srgb,var(--fy-rose-bg)_55%,transparent)]">
+                <Trash2 className="size-5" strokeWidth={1.9}/>
+              </span>
+              <div className="min-w-0">
+                <h2 id={`${id}-title`} className="truncate text-[17.5px] font-semibold leading-snug tracking-[-0.025em] text-foreground">
+                  {title}
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+                  {subtitle}
+                </p>
+              </div>
+            </div>
+            <button type="button" disabled={deleting} onClick={onClose} aria-label="Close" className="fy-focus inline-flex size-8 flex-none items-center justify-center rounded-full bg-muted/65 text-muted-foreground transition-colors hover:bg-[var(--fy-rose-bg)] hover:text-[var(--fy-rose)] disabled:pointer-events-none disabled:opacity-40">
+              <X className="size-4" strokeWidth={1.95}/>
+            </button>
           </div>
         </div>
-        <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
-          <Button type="button" variant="outline" size="lg" onClick={onClose} className="h-10 flex-1 rounded-lg border-border bg-card px-4 text-[13.5px] font-medium text-foreground hover:bg-muted sm:h-9 sm:flex-none">
+
+        <div className="px-5 pb-5 sm:px-6">
+          <p className="text-[13.5px] leading-relaxed text-muted-foreground">
+            Remove <span className="font-semibold text-foreground">{subject}</span> {detail} All associated details will be permanently deleted.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 border-t border-border/80 bg-muted/30 px-5 py-3.5 sm:px-6">
+          <Button type="button" data-cancel-delete variant="outline" size="lg" disabled={deleting} onClick={onClose} className="h-10 rounded-xl border-border bg-card px-4 text-[13.5px] font-medium text-foreground shadow-[0_1px_2px_0_rgb(19_26_21/0.04)] hover:bg-muted">
             Cancel
           </Button>
-          <button type="button" data-confirm-delete onClick={onConfirm} className="fy-focus inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[linear-gradient(180deg,#d24b4b,#9f2525)] px-4 text-[13.5px] font-medium text-white shadow-[0_1px_2px_0_rgb(13_24_17/0.2)] transition-[filter] hover:brightness-105 sm:h-9 sm:flex-none">
-            <Trash2 className="size-3.5" strokeWidth={2}/>
-            Delete
+          <button type="button" disabled={deleting} onClick={handleConfirm} className="fy-focus inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[linear-gradient(180deg,#dc4545,#b42323)] px-4 text-[13.5px] font-semibold text-white shadow-[0_6px_16px_-6px_rgb(180_35_35/0.55)] transition-[filter,transform] hover:brightness-105 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-65">
+            {deleting ? <Loader2 className="size-4 animate-spin"/> : <Trash2 className="size-3.5" strokeWidth={2.1}/>}
+            {deleting ? "Deleting…" : confirmLabel}
           </button>
         </div>
       </motion.div>
@@ -3987,7 +4015,7 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
               onClose={() => setScheduledEditRecord(null)}
               onSave={saveScheduledIncentiveEdit}
             />
-          ) : dialog === "incentive" && canCreateIncentive ? (<IncentiveRecordDialog key="incentive" today={today} people={people} recipients={recipientUsers} partners={partners} dispatchMode={adminSettings.verifierDispatchMode} dispatchDay={adminSettings.verifierDispatchDay} onClose={() => setDialog(null)} onSave={saveIncentive}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-incentive" && canEditIncentive && isScheduledIncentive(dialog.record) ? (<IncentiveRecordDialog key={`edit-incentive-${dialog.record.id}`} today={today} people={people} recipients={recipientUsers} partners={partners} initialRecord={dialog.record} onClose={() => setDialog(null)} onSave={saveIncentiveEdit}/>) : dialog === "user" && canManageUsers ? (<AddUserDialog key="user" existingUsers={workspaceUsers} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "view-user" && canManageUsers ? (<UserDetailsDialog key={`view-user-${dialog.user.id}`} user={dialog.user} currentUserId={activeUser.id} incentives={activeIncentives} onClose={() => setDialog(null)} onEdit={(user) => setDialog({ kind: "edit-user", user })} onDelete={(user) => setDialog({ kind: "delete-user", user })}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-user" && canManageUsers ? (<AddUserDialog key={`edit-user-${dialog.user.id}`} existingUsers={workspaceUsers} initialUser={dialog.user} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-user" && canManageUsers ? (<ConfirmDeleteDialog key={`delete-user-${dialog.user.id}`} title="Delete User" subject={dialog.user.name} detail="from workspace users?" onClose={() => setDialog(null)} onConfirm={() => deleteUser(dialog.user)}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-incentive" && canDeleteIncentive ? (<ConfirmDeleteDialog key={`delete-incentive-${dialog.record.id}`} title="Delete Incentive" subject={dialog.record.clientName || dialog.record.recipient || "this record"} detail="from incentive payouts?" onClose={() => setDialog(null)} onConfirm={() => deleteIncentive(dialog.record)}/>) : null}
+          ) : dialog === "incentive" && canCreateIncentive ? (<IncentiveRecordDialog key="incentive" today={today} people={people} recipients={recipientUsers} partners={partners} dispatchMode={adminSettings.verifierDispatchMode} dispatchDay={adminSettings.verifierDispatchDay} onClose={() => setDialog(null)} onSave={saveIncentive}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-incentive" && canEditIncentive && isScheduledIncentive(dialog.record) ? (<IncentiveRecordDialog key={`edit-incentive-${dialog.record.id}`} today={today} people={people} recipients={recipientUsers} partners={partners} initialRecord={dialog.record} onClose={() => setDialog(null)} onSave={saveIncentiveEdit}/>) : dialog === "user" && canManageUsers ? (<AddUserDialog key="user" existingUsers={workspaceUsers} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "view-user" && canManageUsers ? (<UserDetailsDialog key={`view-user-${dialog.user.id}`} user={dialog.user} currentUserId={activeUser.id} incentives={activeIncentives} onClose={() => setDialog(null)} onEdit={(user) => setDialog({ kind: "edit-user", user })} onDelete={(user) => setDialog({ kind: "delete-user", user })}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-user" && canManageUsers ? (<AddUserDialog key={`edit-user-${dialog.user.id}`} existingUsers={workspaceUsers} initialUser={dialog.user} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-user" && canManageUsers ? (<ConfirmDeleteDialog key={`delete-user-${dialog.user.id}`} title="Delete User" subject={dialog.user.name} detail="from workspace users?" confirmLabel="Delete User" onClose={() => setDialog(null)} onConfirm={() => deleteUser(dialog.user)}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-incentive" && canDeleteIncentive ? (<ConfirmDeleteDialog key={`delete-incentive-${dialog.record.id}`} title="Delete Incentive" subject={dialog.record.clientName || dialog.record.recipient || "this record"} detail="from incentive payouts?" confirmLabel="Delete Incentive" onClose={() => setDialog(null)} onConfirm={() => deleteIncentive(dialog.record)}/>) : null}
         </AnimatePresence>
 
         <Toaster toasts={toasts} onDismiss={dismissToast}/>
