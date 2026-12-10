@@ -23,10 +23,10 @@ Create schema and seed the admin account:
 
 ```powershell
 python -m app.seed
-uvicorn app.main:app --reload --host 0.0.0.0 --port 3501
+uvicorn app.main:app --reload --host 0.0.0.0 --port 6501
 ```
 
-API docs: https://127.0.0.1:3501/docs
-Health: https://127.0.0.1:3501/api/health
+API docs: https://127.0.0.1:6501/docs
+Health: https://127.0.0.1:6501/api/health
 
 Default admin: Emp Code `Admin` (or `admin@credflow.app`) / `Admin@123`

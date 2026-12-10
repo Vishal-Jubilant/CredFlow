@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     secret_key: str = "change-this-in-production"
     access_token_expire_minutes: int = 1440
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/credflow"
-    cors_origins: str = "https://localhost:3500,https://127.0.0.1:3500"
+    cors_origins: str = "https://localhost:6500,https://127.0.0.1:6500"
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = "mailto:admin@credflow.app"

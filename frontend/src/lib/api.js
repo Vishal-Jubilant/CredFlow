@@ -97,7 +97,7 @@ async function apiRequest(path, { method = "GET", body, auth = true, signal, res
   } catch (err) {
     if (err?.name === "AbortError") throw err;
     throw new ApiError(
-      "Cannot reach FastAPI backend at port 3501. Check that start.py is running.",
+      "Cannot reach FastAPI backend at port 6501. Check that start.py is running.",
       0
     );
   }

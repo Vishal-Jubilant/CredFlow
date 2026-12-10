@@ -6,7 +6,7 @@ Steps:
   Step 1  : Check virtual environment (backend/.venv); create and activate it if missing.
   Step 1b : Verify and install all backend (Python) and frontend (Node/npm) packages.
   Step 2  : Check database connectivity, auto-create database/tables if missing, and seed defaults.
-  Step 3  : Start FastAPI backend (port 3501) and Vite frontend (port 3500) together.
+  Step 3  : Start FastAPI backend (port 6501) and Vite frontend (port 6500) together.
 """
 
 from __future__ import annotations
@@ -40,8 +40,8 @@ VENV_BIN = VENV_DIR / ("Scripts" if IS_WINDOWS else "bin")
 VENV_PYTHON = VENV_BIN / ("python.exe" if IS_WINDOWS else "python")
 
 BACKEND_HOST = "0.0.0.0"
-BACKEND_PORT = 3501
-FRONTEND_PORT = 3500
+BACKEND_PORT = 6501
+FRONTEND_PORT = 6500
 CERT_DIR = BACKEND_DIR / "certs"
 CA_CERT_FILE = CERT_DIR / "credflow-ca.crt"
 CA_PEM_FILE = CERT_DIR / "credflow-ca.pem"
@@ -290,7 +290,7 @@ def _ensure_env_file() -> None:
             f"SECRET_KEY={secret_key}",
             "ACCESS_TOKEN_EXPIRE_MINUTES=1440",
             "DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/credflow",
-            "CORS_ORIGINS=https://localhost:3500,https://127.0.0.1:3500",
+            f"CORS_ORIGINS=https://localhost:{FRONTEND_PORT},https://127.0.0.1:{FRONTEND_PORT}",
         ]
         try:
             vapid_public, vapid_private = _generate_vapid_keypair()
@@ -708,11 +708,11 @@ def step3_start_services(reload_backend: bool = True) -> None:
     frontend_cmd = [npm_cmd, "run", "dev"]
 
     cors_origins = [
-        "https://localhost:3500",
-        "https://127.0.0.1:3500",
+        f"https://localhost:{FRONTEND_PORT}",
+        f"https://127.0.0.1:{FRONTEND_PORT}",
     ]
     for local_ip in lan_ips:
-        cors_origins.append(f"https://{local_ip}:3500")
+        cors_origins.append(f"https://{local_ip}:{FRONTEND_PORT}")
 
     backend_env = os.environ.copy()
     backend_env["PYTHONUNBUFFERED"] = "1"
