@@ -74,13 +74,24 @@ export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = typeof fn === "function" ? fn : null;
 }
 
-async function apiRequest(path, { method = "GET", body, auth = true, signal, responseType = "json" } = {}) {
+async function apiRequest(
+  path,
+  {
+    method = "GET",
+    body,
+    auth = true,
+    authToken = "",
+    handleUnauthorized = true,
+    signal,
+    responseType = "json",
+  } = {},
+) {
   const headers = {};
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
   if (auth) {
-    const token = getStoredAccessToken();
+    const token = authToken || getStoredAccessToken();
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
@@ -116,7 +127,7 @@ async function apiRequest(path, { method = "GET", body, auth = true, signal, res
         data = null;
       }
     }
-    if (response.status === 401 && auth && unauthorizedHandler) {
+    if (response.status === 401 && auth && handleUnauthorized && unauthorizedHandler) {
       unauthorizedHandler();
     }
     throw new ApiError(
@@ -310,13 +321,20 @@ export async function fetchCurrentUser() {
   return mapUserFromApi(me);
 }
 
-export async function logoutSession() {
+export async function logoutSession({ token = "", clearStorage = true, signal } = {}) {
   try {
-    await apiRequest("/api/auth/logout", { method: "POST" });
+    await apiRequest("/api/auth/logout", {
+      method: "POST",
+      authToken: token,
+      handleUnauthorized: false,
+      signal,
+    });
   } catch {
     // Ignore logout endpoint failures and still clear local token.
   } finally {
-    clearAccessToken();
+    if (clearStorage) {
+      clearAccessToken();
+    }
   }
 }
 
@@ -479,10 +497,16 @@ export async function savePushSubscriptionApi(subscription) {
   });
 }
 
-export async function removePushSubscriptionApi(endpoint) {
+export async function removePushSubscriptionApi(
+  endpoint,
+  { token = "", handleUnauthorized = true, signal } = {},
+) {
   return apiRequest("/api/push/unsubscribe", {
     method: "POST",
     body: { endpoint },
+    authToken: token,
+    handleUnauthorized,
+    signal,
   });
 }
 

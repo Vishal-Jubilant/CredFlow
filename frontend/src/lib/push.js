@@ -57,12 +57,53 @@ function serializeSubscription(sub) {
   return { endpoint, keys: { p256dh, auth } };
 }
 
-export async function getBrowserPushSubscription() {
+function withTimeout(promise, timeoutMs, fallback = null) {
+  const target = Promise.resolve(promise);
+  target.catch(() => {});
+  let timerId = null;
+  const timeoutPromise = new Promise((resolve) => {
+    timerId = setTimeout(() => resolve(fallback), timeoutMs);
+  });
+  return Promise.race([target, timeoutPromise]).finally(() => {
+    if (timerId !== null) clearTimeout(timerId);
+  });
+}
+
+async function getServiceWorkerRegistration({
+  registerIfMissing = true,
+  waitForReady = false,
+  timeoutMs = 1500,
+} = {}) {
   if (!isPushSupported()) return null;
-  const reg = (await registerCredFlowServiceWorker()) || (await navigator.serviceWorker.ready.catch(() => null));
+  try {
+    let reg = await withTimeout(
+      navigator.serviceWorker.getRegistration("/").catch(() => null),
+      timeoutMs,
+      null,
+    );
+    if (!reg && registerIfMissing) {
+      reg = await withTimeout(registerCredFlowServiceWorker(), timeoutMs, null);
+    }
+    if (!reg) return null;
+    if (waitForReady && !reg.active) {
+      const readyReg = await withTimeout(
+        navigator.serviceWorker.ready.catch(() => null),
+        timeoutMs,
+        null,
+      );
+      if (readyReg) return readyReg;
+    }
+    return reg;
+  } catch {
+    return null;
+  }
+}
+
+export async function getBrowserPushSubscription({ registerIfMissing = true, timeoutMs = 1500 } = {}) {
+  const reg = await getServiceWorkerRegistration({ registerIfMissing, timeoutMs });
   if (!reg?.pushManager) return null;
   try {
-    return await reg.pushManager.getSubscription();
+    return await withTimeout(reg.pushManager.getSubscription(), timeoutMs, null);
   } catch {
     return null;
   }
@@ -72,7 +113,11 @@ export async function syncExistingPushSubscription() {
   if (!isPushSupported() || !getStoredAccessToken()) return false;
   if (Notification.permission !== "granted") return false;
   try {
-    const reg = (await registerCredFlowServiceWorker()) || (await navigator.serviceWorker.ready.catch(() => null));
+    const reg = await getServiceWorkerRegistration({
+      registerIfMissing: true,
+      waitForReady: true,
+      timeoutMs: 3000,
+    });
     if (!reg?.pushManager) return false;
 
     let sub = await reg.pushManager.getSubscription();
@@ -115,7 +160,11 @@ export async function enablePushNotifications() {
     return { ok: false, reason: "server_unconfigured", message: "Push server keys are not configured yet." };
   }
 
-  const reg = (await registerCredFlowServiceWorker()) || (await navigator.serviceWorker.ready);
+  const reg = await getServiceWorkerRegistration({
+    registerIfMissing: true,
+    waitForReady: true,
+    timeoutMs: 4000,
+  });
   if (!reg?.pushManager) {
     return { ok: false, reason: "no_sw", message: "Service Worker is not ready yet." };
   }
@@ -148,12 +197,23 @@ export async function disablePushNotifications() {
   return true;
 }
 
-export async function detachPushOnLogout() {
-  const sub = await getBrowserPushSubscription();
-  if (sub && getStoredAccessToken()) {
-    await removePushSubscriptionApi(sub.endpoint).catch(() => {});
+export async function detachPushOnLogout({ token = "", timeoutMs = 1500 } = {}) {
+  const activeToken = token || getStoredAccessToken();
+  try {
+    const sub = await getBrowserPushSubscription({ registerIfMissing: false, timeoutMs });
+    if (sub && activeToken) {
+      await withTimeout(
+        removePushSubscriptionApi(sub.endpoint, {
+          token: activeToken,
+          handleUnauthorized: false,
+        }),
+        timeoutMs,
+      ).catch(() => {});
+    }
+  } catch {
+    // Ignore push detachment errors so logout always succeeds immediately.
   }
-  await syncAppUnreadBadge(0, { clearNotifications: true });
+  await withTimeout(syncAppUnreadBadge(0, { clearNotifications: true }), 500).catch(() => {});
 }
 
 export async function syncAppUnreadBadge(unreadCount, { clearNotifications = false } = {}) {

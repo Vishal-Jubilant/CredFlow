@@ -120,12 +120,14 @@ export default function Demo(props = {}) {
     navigate(dashboardPath, { replace: true });
   };
 
-  const handleLogout = async () => {
-    await detachPushOnLogout();
-    await logoutSession();
+  const handleLogout = useCallback(() => {
+    const token = getStoredAccessToken();
+    clearAccessToken();
     setActiveUser(null);
     navigate("/login", { replace: true });
-  };
+    void detachPushOnLogout({ token }).catch(() => {});
+    void logoutSession({ token, clearStorage: false }).catch(() => {});
+  }, [navigate]);
 
   const dark = resolvedTheme === "dark";
 
