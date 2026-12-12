@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -120,26 +120,82 @@ def _create_verifier_notification(item: Incentive) -> Notification:
     )
 
 
+async def _resolve_dispatch_settings(db: AsyncSession, preferred_mode: str | None = None) -> tuple[str, int]:
+    """Resolves normalized Verifier dispatch mode and day from workspace settings."""
+    ws_settings = (await db.execute(select(WorkspaceSetting).where(WorkspaceSetting.id == 1))).scalar_one_or_none()
+    raw_mode = preferred_mode or (ws_settings.verifier_dispatch_mode if ws_settings else "immediately")
+    dispatch_mode = "monthwise" if raw_mode == "monthwise" else ("20_days" if raw_mode == "20_days" else "immediately")
+    dispatch_day = ws_settings.verifier_dispatch_day if ws_settings else 1
+    return dispatch_mode, dispatch_day
+
+
+async def _build_target_meta(
+    db: AsyncSession,
+    user_id: uuid.UUID | None,
+    name: str,
+    preferred_role: Role,
+) -> tuple[uuid.UUID | None, dict]:
+    """Resolves a target User record and builds the stored approval target metadata."""
+    resolved = await _resolve_user(db, user_id, name, preferred_role)
+    resolved_id = resolved.id if resolved else user_id
+    meta = {
+        "id": str(resolved.id) if resolved else (str(user_id) if user_id else None),
+        "name": resolved.name if resolved else name,
+        "empCode": resolved.emp_code if resolved else "",
+    }
+    return resolved_id, meta
+
+
 async def release_scheduled(db: AsyncSession) -> None:
+    """Atomically transitions due VERIFIER_SCHEDULED records to VERIFIER_PENDING without duplicate notifications."""
     result = await db.execute(select(Incentive).where(Incentive.stage == IncentiveStage.VERIFIER_SCHEDULED))
+    candidates = list(result.scalars())
+    if not candidates:
+        return
     now = _utcnow()
+    did_release = False
     released_notes: list[Notification] = []
-    for item in result.scalars():
+    for item in candidates:
         scheduled = item.approval.get("scheduledFor") if item.approval else None
-        if scheduled:
-            try:
-                due = datetime.fromisoformat(scheduled.replace("Z", "+00:00"))
-            except ValueError:
-                continue
-            if due <= now:
+        if not scheduled:
+            continue
+        try:
+            due = datetime.fromisoformat(scheduled.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if due <= now:
+            next_approval = {**item.approval, "stage": "verifier_pending", "sentToVerifierAt": now.isoformat()}
+            upd = await db.execute(
+                update(Incentive)
+                .where(Incentive.id == item.id, Incentive.stage == IncentiveStage.VERIFIER_SCHEDULED)
+                .values(
+                    stage=IncentiveStage.VERIFIER_PENDING,
+                    state="pending",
+                    approval=next_approval,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if getattr(upd, "rowcount", 0) == 1:
+                did_release = True
                 item.stage = IncentiveStage.VERIFIER_PENDING
                 item.state = "pending"
-                item.approval = {**item.approval, "stage": "verifier_pending", "sentToVerifierAt": now.isoformat()}
-                note = _create_verifier_notification(item)
-                db.add(note)
-                released_notes.append(note)
-    if released_notes:
+                item.approval = next_approval
+                existing_note = (
+                    await db.execute(
+                        select(Notification.id).where(
+                            Notification.incentive_id == item.id,
+                            Notification.target_role == Role.VERIFIER,
+                            Notification.verb == "submitted for verification:",
+                        ).limit(1)
+                    )
+                ).scalar_one_or_none()
+                if existing_note is None:
+                    note = _create_verifier_notification(item)
+                    db.add(note)
+                    released_notes.append(note)
+    if did_release:
         await db.commit()
+    if released_notes:
         await send_push_for_notifications(db, released_notes)
 
 
@@ -223,17 +279,13 @@ async def list_incentives(db: AsyncSession = Depends(get_db), current: User = De
 @router.post("", response_model=IncentiveOut, status_code=status.HTTP_201_CREATED)
 async def create_incentive(payload: IncentiveCreate, db: AsyncSession = Depends(get_db), current: User = Depends(require_roles(Role.ADMIN))):
     now = _utcnow()
-    settings_result = await db.execute(select(WorkspaceSetting).where(WorkspaceSetting.id == 1))
-    ws_settings = settings_result.scalar_one_or_none()
-    raw_mode = ws_settings.verifier_dispatch_mode if ws_settings else "immediately"
-    dispatch_mode = "monthwise" if raw_mode == "monthwise" else ("20_days" if raw_mode == "20_days" else "immediately")
-    dispatch_day = ws_settings.verifier_dispatch_day if ws_settings else 1
+    dispatch_mode, dispatch_day = await _resolve_dispatch_settings(db)
     is_scheduled, scheduled_dt, is_past_schedule = _resolve_scheduled_release(
         dispatch_mode, payload.disbursed_date, dispatch_day, now
     )
 
-    recipient_user = await _resolve_user(db, payload.recipient_id, payload.recipient, Role.USER)
-    partner_user = await _resolve_user(db, payload.partner_id, payload.partner, Role.PARTNER)
+    recipient_id, recipient_meta = await _build_target_meta(db, payload.recipient_id, payload.recipient, Role.USER)
+    partner_id, partner_meta = await _build_target_meta(db, payload.partner_id, payload.partner, Role.PARTNER)
 
     stage = IncentiveStage.VERIFIER_SCHEDULED if is_scheduled else IncentiveStage.VERIFIER_PENDING
     state = "scheduled" if is_scheduled else "pending"
@@ -247,16 +299,8 @@ async def create_incentive(payload: IncentiveCreate, db: AsyncSession = Depends(
         "sentToVerifierAt": None if is_scheduled else now.isoformat(),
         "createdBy": {"id": str(current.id), "name": current.name, "empCode": current.emp_code},
         "createdAt": now.isoformat(),
-        "recipientTarget": {
-            "id": str(recipient_user.id) if recipient_user else (str(payload.recipient_id) if payload.recipient_id else None),
-            "name": recipient_user.name if recipient_user else payload.recipient,
-            "empCode": recipient_user.emp_code if recipient_user else "",
-        },
-        "partnerTarget": {
-            "id": str(partner_user.id) if partner_user else (str(payload.partner_id) if payload.partner_id else None),
-            "name": partner_user.name if partner_user else payload.partner,
-            "empCode": partner_user.emp_code if partner_user else "",
-        },
+        "recipientTarget": recipient_meta,
+        "partnerTarget": partner_meta,
         "verifierAction": None, "partnerAction": None, "mdAction": None, "accountsAction": None,
     }
     raw_data = payload.model_dump()
@@ -265,10 +309,10 @@ async def create_incentive(payload: IncentiveCreate, db: AsyncSession = Depends(
         if val is not None:
             approval[json_key] = val
 
-    if recipient_user and not raw_data.get("recipient_id"):
-        raw_data["recipient_id"] = recipient_user.id
-    if partner_user and not raw_data.get("partner_id"):
-        raw_data["partner_id"] = partner_user.id
+    if recipient_id and not raw_data.get("recipient_id"):
+        raw_data["recipient_id"] = recipient_id
+    if partner_id and not raw_data.get("partner_id"):
+        raw_data["partner_id"] = partner_id
     raw_data["created_by_id"] = current.id
 
     item = Incentive(**raw_data, stage=stage, state=state, approval=approval)
@@ -362,6 +406,8 @@ async def update_incentive(incentive_id: uuid.UUID, payload: IncentiveUpdate, db
     item = result.scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=404, detail="Incentive not found")
+    if item.stage not in {IncentiveStage.VERIFIER_SCHEDULED, IncentiveStage.VERIFIER_PENDING}:
+        raise HTTPException(status_code=403, detail="Approved, in-review, or settled incentives cannot be modified")
     data = payload.model_dump(exclude_unset=True)
     approval = dict(item.approval or {})
     for py_key, json_key in _EXTRA_APPROVAL_FIELDS.items():
@@ -376,30 +422,19 @@ async def update_incentive(incentive_id: uuid.UUID, payload: IncentiveUpdate, db
         setattr(item, key, value)
 
     if any(k in data for k in ("recipient", "recipient_id")):
-        recipient_user = await _resolve_user(db, item.recipient_id, item.recipient, Role.USER)
-        if recipient_user:
-            item.recipient_id = recipient_user.id
-        approval["recipientTarget"] = {
-            "id": str(recipient_user.id) if recipient_user else (str(item.recipient_id) if item.recipient_id else None),
-            "name": recipient_user.name if recipient_user else item.recipient,
-            "empCode": recipient_user.emp_code if recipient_user else "",
-        }
+        resolved_recipient_id, recipient_meta = await _build_target_meta(db, item.recipient_id, item.recipient, Role.USER)
+        if resolved_recipient_id:
+            item.recipient_id = resolved_recipient_id
+        approval["recipientTarget"] = recipient_meta
     if any(k in data for k in ("partner", "partner_id")):
-        partner_user = await _resolve_user(db, item.partner_id, item.partner, Role.PARTNER)
-        if partner_user:
-            item.partner_id = partner_user.id
-        approval["partnerTarget"] = {
-            "id": str(partner_user.id) if partner_user else (str(item.partner_id) if item.partner_id else None),
-            "name": partner_user.name if partner_user else item.partner,
-            "empCode": partner_user.emp_code if partner_user else "",
-        }
+        resolved_partner_id, partner_meta = await _build_target_meta(db, item.partner_id, item.partner, Role.PARTNER)
+        if resolved_partner_id:
+            item.partner_id = resolved_partner_id
+        approval["partnerTarget"] = partner_meta
     promoted_note = None
     if item.stage == IncentiveStage.VERIFIER_SCHEDULED and "disbursed_date" in data:
         now = _utcnow()
-        ws_settings = (await db.execute(select(WorkspaceSetting).where(WorkspaceSetting.id == 1))).scalar_one_or_none()
-        raw_mode = approval.get("dispatchMode") or (ws_settings.verifier_dispatch_mode if ws_settings else "immediately")
-        dispatch_mode = "monthwise" if raw_mode == "monthwise" else ("20_days" if raw_mode == "20_days" else "immediately")
-        dispatch_day = ws_settings.verifier_dispatch_day if ws_settings else 1
+        dispatch_mode, dispatch_day = await _resolve_dispatch_settings(db, approval.get("dispatchMode"))
         still_scheduled, scheduled_dt, is_past_schedule = _resolve_scheduled_release(
             dispatch_mode, item.disbursed_date, dispatch_day, now
         )

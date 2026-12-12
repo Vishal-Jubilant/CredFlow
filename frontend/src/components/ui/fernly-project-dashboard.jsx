@@ -2327,8 +2327,10 @@ function AddUserDialog({ existingUsers, initialUser = null, onClose, onSave, }) 
 
         if (!roleValid)
             nextErrors.role = "Select a role (Admin, Verifier, Partner, MD, Accounts, or User).";
-        if (!isEdit && !password.trim())
+        if (!isEdit && !password)
             nextErrors.password = "Create a password for portal login.";
+        else if (password.length > 0 && !password.trim())
+            nextErrors.password = "Password cannot consist only of spaces.";
         else if (!isEdit && password.length < 8)
             nextErrors.password = "Password must be at least 8 characters.";
         else if (isEdit && password.length > 0 && password.length < 8)
@@ -3530,30 +3532,30 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
         }
     };
 
-    const saveScheduledIncentiveEdit = async (record) => {
+    const persistScheduledEdit = async (record, { allowEdit, closeEditor, deniedTitle, deniedDescription, promotedDescription, errorTitle }) => {
         const existing = activeIncentives.find((item) => item.id === record.id);
-        if (
-            !canManageSettings ||
-            !existing ||
-            !isScheduledIncentive(existing)
-        ) {
-            setScheduledEditRecord(null);
+        if (!allowEdit || !existing || !isScheduledIncentive(existing)) {
+            closeEditor();
             say({
                 variant: "error",
-                title: "Unable to edit request",
-                description: "Only Admin can edit requests that are still scheduled for Verifier.",
+                title: deniedTitle,
+                description: deniedDescription,
             });
             return;
         }
         try {
             const updated = await applyIncentiveEdit(record);
-            setScheduledEditRecord(null);
+            if (updated.approval?.stage === APPROVAL_STAGES.VERIFIER_PENDING) {
+                const nextNotes = await fetchNotificationsList();
+                setNotes(nextNotes);
+            }
+            closeEditor();
             const updatedScheduleLabel = formatScheduledReleaseDate(updated.approval?.scheduledFor);
             say(updated.approval?.stage === APPROVAL_STAGES.VERIFIER_PENDING
                 ? {
                     variant: "success",
                     title: "Incentive sent to Verifier",
-                    description: "Disbursed date dispatch window arrived; forwarded to Verifier.",
+                    description: promotedDescription,
                 }
                 : {
                     variant: "success",
@@ -3566,11 +3568,20 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
         catch (err) {
             say({
                 variant: "error",
-                title: "Unable to edit request",
-                description: err?.message || "Failed to update scheduled request.",
+                title: errorTitle,
+                description: err?.message || "Failed to update scheduled incentive.",
             });
         }
     };
+
+    const saveScheduledIncentiveEdit = (record) => persistScheduledEdit(record, {
+        allowEdit: canManageSettings,
+        closeEditor: () => setScheduledEditRecord(null),
+        deniedTitle: "Unable to edit request",
+        deniedDescription: "Only Admin can edit requests that are still scheduled for Verifier.",
+        promotedDescription: "Disbursed date dispatch window arrived; forwarded to Verifier.",
+        errorTitle: "Unable to edit request",
+    });
 
     const saveVerifierIncentiveEdit = async (record, { allocations }) => {
         if (activeUser?.role !== "Verifier") {
@@ -3595,45 +3606,16 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
         });
     };
 
-    const saveIncentiveEdit = async (record) => {
-        const existing = activeIncentives.find((item) => item.id === record.id);
-        if (!canEditIncentive || !existing || !isScheduledIncentive(existing)) {
-            setDialog(null);
-            say({
-                variant: "error",
-                title: "Unable to edit incentive",
-                description: !canEditIncentive
-                    ? "Only Admin can edit incentive records."
-                    : "Only Scheduled incentive records can be edited.",
-            });
-            return;
-        }
-        try {
-            const updated = await applyIncentiveEdit(record);
-            setDialog(null);
-            const updatedScheduleLabel = formatScheduledReleaseDate(updated.approval?.scheduledFor);
-            say(updated.approval?.stage === APPROVAL_STAGES.VERIFIER_PENDING
-                ? {
-                    variant: "success",
-                    title: "Incentive sent to Verifier",
-                    description: `${record.clientName || record.recipient || "Incentive"} was forwarded to Verifier for review.`,
-                }
-                : {
-                    variant: "success",
-                    title: "Scheduled incentive updated",
-                    description: updatedScheduleLabel
-                        ? `${record.clientName || record.recipient || "Incentive"} scheduled for ${updatedScheduleLabel}.`
-                        : `${record.clientName || record.recipient || "Incentive"} details were updated.`,
-                });
-        }
-        catch (err) {
-            say({
-                variant: "error",
-                title: "Unable to edit incentive",
-                description: err?.message || "Failed to update scheduled incentive.",
-            });
-        }
-    };
+    const saveIncentiveEdit = (record) => persistScheduledEdit(record, {
+        allowEdit: canEditIncentive,
+        closeEditor: () => setDialog(null),
+        deniedTitle: "Unable to edit incentive",
+        deniedDescription: !canEditIncentive
+            ? "Only Admin can edit incentive records."
+            : "Only Scheduled incentive records can be edited.",
+        promotedDescription: `${record.clientName || record.recipient || "Incentive"} was forwarded to Verifier for review.`,
+        errorTitle: "Unable to edit incentive",
+    });
 
     const handleIncentiveDecision = async (record, decision, note = "") => {
         try {
@@ -4012,10 +3994,12 @@ export default function FernlyDashboard({ accent: accentProp = "#1d7347", worksp
               recipients={recipientUsers}
               partners={partners}
               initialRecord={scheduledEditRecord}
+              dispatchMode={scheduledEditRecord.approval?.dispatchMode || adminSettings.verifierDispatchMode}
+              dispatchDay={adminSettings.verifierDispatchDay}
               onClose={() => setScheduledEditRecord(null)}
               onSave={saveScheduledIncentiveEdit}
             />
-          ) : dialog === "incentive" && canCreateIncentive ? (<IncentiveRecordDialog key="incentive" today={today} people={people} recipients={recipientUsers} partners={partners} dispatchMode={adminSettings.verifierDispatchMode} dispatchDay={adminSettings.verifierDispatchDay} onClose={() => setDialog(null)} onSave={saveIncentive}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-incentive" && canEditIncentive && isScheduledIncentive(dialog.record) ? (<IncentiveRecordDialog key={`edit-incentive-${dialog.record.id}`} today={today} people={people} recipients={recipientUsers} partners={partners} initialRecord={dialog.record} onClose={() => setDialog(null)} onSave={saveIncentiveEdit}/>) : dialog === "user" && canManageUsers ? (<AddUserDialog key="user" existingUsers={workspaceUsers} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "view-user" && canManageUsers ? (<UserDetailsDialog key={`view-user-${dialog.user.id}`} user={dialog.user} currentUserId={activeUser.id} incentives={activeIncentives} onClose={() => setDialog(null)} onEdit={(user) => setDialog({ kind: "edit-user", user })} onDelete={(user) => setDialog({ kind: "delete-user", user })}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-user" && canManageUsers ? (<AddUserDialog key={`edit-user-${dialog.user.id}`} existingUsers={workspaceUsers} initialUser={dialog.user} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-user" && canManageUsers ? (<ConfirmDeleteDialog key={`delete-user-${dialog.user.id}`} title="Delete User" subject={dialog.user.name} detail="from workspace users?" confirmLabel="Delete User" onClose={() => setDialog(null)} onConfirm={() => deleteUser(dialog.user)}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-incentive" && canDeleteIncentive ? (<ConfirmDeleteDialog key={`delete-incentive-${dialog.record.id}`} title="Delete Incentive" subject={dialog.record.clientName || dialog.record.recipient || "this record"} detail="from incentive payouts?" confirmLabel="Delete Incentive" onClose={() => setDialog(null)} onConfirm={() => deleteIncentive(dialog.record)}/>) : null}
+          ) : dialog === "incentive" && canCreateIncentive ? (<IncentiveRecordDialog key="incentive" today={today} people={people} recipients={recipientUsers} partners={partners} dispatchMode={adminSettings.verifierDispatchMode} dispatchDay={adminSettings.verifierDispatchDay} onClose={() => setDialog(null)} onSave={saveIncentive}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-incentive" && canEditIncentive && isScheduledIncentive(dialog.record) ? (<IncentiveRecordDialog key={`edit-incentive-${dialog.record.id}`} today={today} people={people} recipients={recipientUsers} partners={partners} initialRecord={dialog.record} dispatchMode={dialog.record.approval?.dispatchMode || adminSettings.verifierDispatchMode} dispatchDay={adminSettings.verifierDispatchDay} onClose={() => setDialog(null)} onSave={saveIncentiveEdit}/>) : dialog === "user" && canManageUsers ? (<AddUserDialog key="user" existingUsers={workspaceUsers} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "view-user" && canManageUsers ? (<UserDetailsDialog key={`view-user-${dialog.user.id}`} user={dialog.user} currentUserId={activeUser.id} incentives={activeIncentives} onClose={() => setDialog(null)} onEdit={(user) => setDialog({ kind: "edit-user", user })} onDelete={(user) => setDialog({ kind: "delete-user", user })}/>) : dialog && typeof dialog === "object" && dialog.kind === "edit-user" && canManageUsers ? (<AddUserDialog key={`edit-user-${dialog.user.id}`} existingUsers={workspaceUsers} initialUser={dialog.user} onClose={() => setDialog(null)} onSave={saveUser}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-user" && canManageUsers ? (<ConfirmDeleteDialog key={`delete-user-${dialog.user.id}`} title="Delete User" subject={dialog.user.name} detail="from workspace users?" confirmLabel="Delete User" onClose={() => setDialog(null)} onConfirm={() => deleteUser(dialog.user)}/>) : dialog && typeof dialog === "object" && dialog.kind === "delete-incentive" && canDeleteIncentive ? (<ConfirmDeleteDialog key={`delete-incentive-${dialog.record.id}`} title="Delete Incentive" subject={dialog.record.clientName || dialog.record.recipient || "this record"} detail="from incentive payouts?" confirmLabel="Delete Incentive" onClose={() => setDialog(null)} onConfirm={() => deleteIncentive(dialog.record)}/>) : null}
         </AnimatePresence>
 
         <Toaster toasts={toasts} onDismiss={dismissToast}/>

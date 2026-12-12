@@ -69,7 +69,9 @@ function buildPipelineStageBars(incentives) {
     for (const item of incentives) {
       const stage = item?.approval?.stage;
       const rank = STAGE_RANK_BY_KEY[stage] ?? 0;
-      const actionStatus = item?.approval?.[def.actionKey]?.status;
+      const actionStatus =
+        item?.approval?.[def.actionKey]?.decision ??
+        item?.approval?.[def.actionKey]?.status;
       if (actionStatus === "approved" || rank >= def.minApprovedRank) {
         approved += 1;
       } else if (actionStatus === "declined" || stage === def.declinedStage) {

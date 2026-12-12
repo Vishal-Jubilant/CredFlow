@@ -347,16 +347,24 @@ export function getIncentiveMonthEntry(item) {
   const isoMatch = rawDate.match(/^(\d{4})-(\d{2})(?:-\d{2})?/);
   const dmyMatch = rawDate.match(/^(\d{2})-(\d{2})-(\d{4})/);
   const dateYear = isoMatch?.[1] || dmyMatch?.[3] || "";
+  const dateMonthIdx = isoMatch
+    ? Number(isoMatch[2]) - 1
+    : dmyMatch
+      ? Number(dmyMatch[2]) - 1
+      : -1;
 
   const isDailyInt = String(item?.incentiveType || "").trim() === DAILY_INT_TYPE;
   const named = String(item?.dailyIntMonth || item?.approval?.dailyIntMonth || "").trim();
   if (isDailyInt && named) {
     const mIdx = MONTH_INDEX_BY_NAME.get(named.toLowerCase());
     if (mIdx !== undefined) {
-      const year = dateYear || String(new Date().getFullYear());
+      let resolvedYear = dateYear ? Number(dateYear) : new Date().getFullYear();
+      if (dateYear && dateMonthIdx >= 0 && mIdx - dateMonthIdx >= 6) {
+        resolvedYear -= 1;
+      }
       return {
-        value: `${year}-${String(mIdx + 1).padStart(2, "0")}`,
-        label: `${SHORT_MONTHS[mIdx]} ${year}`,
+        value: `${resolvedYear}-${String(mIdx + 1).padStart(2, "0")}`,
+        label: `${SHORT_MONTHS[mIdx]} ${resolvedYear}`,
       };
     }
   }

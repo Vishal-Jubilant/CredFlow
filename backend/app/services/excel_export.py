@@ -90,6 +90,16 @@ def _format_dd_mm_yyyy(date_str: str | None) -> str:
     return clean or "—"
 
 
+def _sort_key_yyyy_mm_dd(date_str: str | None) -> str:
+    clean = str(date_str or "").strip()
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(clean, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return clean
+
+
 def _extract_month_name(item: Incentive) -> str:
     approval = item.approval or {}
     if item.incentive_type == "Daily Int" and approval.get("dailyIntMonth"):
@@ -533,6 +543,7 @@ def build_pending_report_xlsx(items: list[Incentive]) -> bytes:
         rate_pct = _regular_rate_pct(item)
         month_label = _extract_month_name(item)
         loan_date_label = _format_dd_mm_yyyy(item.disbursed_date)
+        sort_date_key = _sort_key_yyyy_mm_dd(item.disbursed_date)
         for alloc in _extract_allocations(item):
             principal = float(alloc.get("principal") or 0)
             if is_daily:
@@ -545,6 +556,7 @@ def build_pending_report_xlsx(items: list[Incentive]) -> bytes:
             flat_rows.append(
                 {
                     "loan_date": loan_date_label,
+                    "sort_date": sort_date_key,
                     "month": month_label,
                     "client_name": (item.client_name or "").upper(),
                     "company": company,
@@ -555,7 +567,7 @@ def build_pending_report_xlsx(items: list[Incentive]) -> bytes:
                 }
             )
 
-    flat_rows.sort(key=lambda r: (r["company"], r["loan_date"], r["client_name"]))
+    flat_rows.sort(key=lambda r: (r["company"], r["sort_date"], r["client_name"]))
 
     row_idx = 2
     for sno, entry in enumerate(flat_rows, start=1):

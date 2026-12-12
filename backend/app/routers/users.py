@@ -93,6 +93,22 @@ async def delete_user(user_id: uuid.UUID, db: AsyncSession = Depends(get_db), cu
     user = result.scalar_one_or_none()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    user_id_str = str(user_id)
+    linked_incentives = await db.execute(
+        select(Incentive).where(
+            or_(Incentive.recipient_id == user_id, Incentive.partner_id == user_id)
+        )
+    )
+    for item in linked_incentives.scalars():
+        approval = dict(item.approval or {})
+        updated_approval = False
+        for target_key in ("recipientTarget", "partnerTarget"):
+            target = approval.get(target_key)
+            if isinstance(target, dict) and str(target.get("id") or "") == user_id_str:
+                approval[target_key] = {**target, "id": None}
+                updated_approval = True
+        if updated_approval:
+            item.approval = approval
     await db.execute(update(Incentive).where(Incentive.created_by_id == user_id).values(created_by_id=None))
     await db.execute(update(Incentive).where(Incentive.recipient_id == user_id).values(recipient_id=None))
     await db.execute(update(Incentive).where(Incentive.partner_id == user_id).values(partner_id=None))

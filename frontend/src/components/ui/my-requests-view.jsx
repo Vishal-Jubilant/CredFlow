@@ -1154,7 +1154,7 @@ export function MyRequestsView({
                         <span className="text-foreground/90">
                           <Highlight text={item.incentiveType || "Fresh - Own"} q={cleanQ} />
                         </span>
-                        {item.incentiveType === DAILY_INT_TYPE ? (
+                        {!isVerifierRole && item.incentiveType === DAILY_INT_TYPE ? (
                           <span className="inline-flex h-5 items-center rounded-full bg-[var(--fy-soft)] px-2 text-[11px] font-medium tabular-nums text-[var(--fy-text)]">
                             {`${Number(item.ratePct ?? 2.5).toFixed(1)}% Int`}
                           </span>

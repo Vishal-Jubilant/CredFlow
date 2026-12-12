@@ -735,3 +735,131 @@ def test_ensure_env_file_generates_secret_and_vapid_keys(tmp_path, monkeypatch: 
     assert len(backfilled["VAPID_PUBLIC_KEY"]) == 87
     assert len(backfilled["VAPID_PRIVATE_KEY"]) == 43
     assert backfilled["VAPID_SUBJECT"] == "mailto:admin@credflow.app"
+
+
+@pytest.mark.asyncio
+async def test_validation_concurrency_partner_recreation_and_export_ordering(client: AsyncClient, tmp_path) -> None:
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import func, select
+    from app.models import Incentive, IncentiveStage, Notification
+
+    admin_token = await token_for(client, "admin@example.com", "AdminPass123!")
+    verifier_token = await token_for(client, "verifier@example.com", "VerifierPass123!")
+    partner_token = await token_for(client, "partner@example.com", "PartnerPass123!")
+    md_token = await token_for(client, "md@example.com", "DirectorPass123!")
+    accounts_token = await token_for(client, "accounts@example.com", "AccountsPass123!")
+
+    # 1. Whitespace user create/update rejected before DB write (no 500 corrupt rows).
+    ws_create = await client.post("/api/users", headers=auth(admin_token), json={
+        "name": "   ", "emp_code": "   ", "email": "ws@example.com", "role": "User", "password": "        ",
+    })
+    assert ws_create.status_code == 422
+    assert (await client.get("/api/users", headers=auth(admin_token))).status_code == 200
+
+    usr = next(u for u in client.test_users if u.emp_code == "USR001")
+    ws_patch = await client.patch(f"/api/users/{usr.id}", headers=auth(admin_token), json={"name": "  ", "emp_code": ""})
+    assert ws_patch.status_code == 422
+
+    # 2. Settings day bounds & negative/blank incentive payloads rejected with 422.
+    assert (await client.put("/api/settings", headers=auth(admin_token), json={
+        "workspace_name": "CredFlow", "accent": "#1d7347", "user_name": "Admin",
+        "verifier_dispatch_mode": "monthwise", "verifier_dispatch_day": 99, "verifier_dispatch_date": "",
+    })).status_code == 422
+    assert (await client.post("/api/incentives", headers=auth(admin_token), json={
+        "client_name": "   ", "recipient": "Recipient One", "partner": "Partner One",
+        "incentive_type": "Fresh - Own", "amount": -10,
+    })).status_code == 422
+
+    # 3. Paid / approved incentives cannot be mutated via PATCH /api/incentives/{id}.
+    paid_deal = (await client.post("/api/incentives", headers=auth(admin_token), json={
+        "client_name": "Paid Protected", "recipient": "Recipient One", "partner": "Partner One",
+        "incentive_type": "Fresh - Own", "amount": 50000, "disbursed_date": "2026-12-05",
+        "allocations": [{"id": "p1", "company": "JC", "principal": 50000}],
+    })).json()
+    pid = paid_deal["id"]
+    await client.post(f"/api/incentives/{pid}/decision", headers=auth(verifier_token), json={"decision": "approved"})
+    assert (await client.patch(f"/api/incentives/{pid}", headers=auth(admin_token), json={"amount": 999999})).status_code == 403
+    await client.post(f"/api/incentives/{pid}/decision", headers=auth(partner_token), json={"decision": "approved"})
+    await client.post(f"/api/incentives/{pid}/decision", headers=auth(md_token), json={"decision": "approved"})
+    await client.post(f"/api/incentives/{pid}/decision", headers=auth(accounts_token), json={"decision": "approved"})
+    assert (await client.patch(f"/api/incentives/{pid}", headers=auth(admin_token), json={"client_name": "Tampered"})).status_code == 403
+
+    # 4. Recreating a deleted Partner keeps pending deals assigned to that name visible.
+    temp_partner = (await client.post("/api/users", headers=auth(admin_token), json={
+        "name": "Temp Partner", "emp_code": "TMPPAR1", "email": "tmppar1@example.com",
+        "role": "Partner", "password": "Password123!",
+    })).json()
+    tp_deal = (await client.post("/api/incentives", headers=auth(admin_token), json={
+        "client_name": "Reassign Deal", "recipient": "Recipient One", "partner": "Temp Partner",
+        "incentive_type": "Fresh - Own", "amount": 10000, "disbursed_date": "2026-11-30",
+        "partner_id": temp_partner["id"], "allocations": [{"id": "t1", "company": "JC", "principal": 10000}],
+    })).json()
+    await client.post(f"/api/incentives/{tp_deal['id']}/decision", headers=auth(verifier_token), json={"decision": "approved"})
+    assert (await client.delete(f"/api/users/{temp_partner['id']}", headers=auth(admin_token))).status_code == 204
+    await client.post("/api/users", headers=auth(admin_token), json={
+        "name": "Temp Partner", "emp_code": "TMPPAR2", "email": "tmppar2@example.com",
+        "role": "Partner", "password": "Password123!",
+    })
+    tp2_token = await token_for(client, "TMPPAR2", "Password123!")
+    tp2_visible = (await client.get("/api/incentives", headers=auth(tp2_token))).json()
+    assert any(row["id"] == tp_deal["id"] for row in tp2_visible)
+
+    # 5. Pending Report sorts same-company rows chronologically (25-11-2026 before 30-11-2026).
+    await client.post("/api/incentives", headers=auth(admin_token), json={
+        "client_name": "Earlier Deal", "recipient": "Recipient One", "partner": "Partner One",
+        "incentive_type": "Fresh - Own", "amount": 20000, "disbursed_date": "2026-11-25",
+        "allocations": [{"id": "e1", "company": "JC", "principal": 20000}],
+    })
+    pend_res = await client.post("/api/incentives/export", headers=auth(admin_token), json={"report_type": "pending_report"})
+    assert pend_res.status_code == 200
+    ws_p = load_workbook(io.BytesIO(pend_res.content), data_only=False)["Pending Incentives"]
+    dates = [ws_p.cell(row=r, column=2).value for r in range(2, ws_p.max_row)]
+    assert dates == ["25-11-2026", "30-11-2026"]
+
+    # 6. Concurrent list + notifications fetch on multi-connection DB releases due scheduled item with 1 notification.
+    db_path = tmp_path / "race.db"
+    race_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    async with race_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    race_sf = async_sessionmaker(race_engine, class_=AsyncSession, expire_on_commit=False)
+    due_id = uuid.uuid4()
+    past_due = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    async with race_sf() as session:
+        session.add(User(
+            id=uuid.uuid4(), name="Race Verifier", emp_code="RVER1", email="racever@example.com",
+            password_hash=hash_password("VerifierPass123!"), role=Role.VERIFIER,
+        ))
+        session.add(Incentive(
+            id=due_id, request_code="REQ-RACE-1", client_name="Chrono Deal",
+            recipient="Recipient One", partner="Partner One", incentive_type="Fresh - Own",
+            amount=20000, disbursed_date="2026-11-25", state="scheduled",
+            stage=IncentiveStage.VERIFIER_SCHEDULED,
+            allocations=[{"id": "r1", "company": "JC", "principal": 20000}],
+            approval={"flowVersion": 2, "stage": "verifier_scheduled", "scheduledFor": past_due, "createdBy": {"id": "race-admin", "name": "Test Admin"}},
+        ))
+        await session.commit()
+
+    prev_override = app.dependency_overrides.get(get_db)
+
+    async def race_get_db() -> AsyncIterator[AsyncSession]:
+        async with race_sf() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = race_get_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as race_client:
+            rv_tok = await token_for(race_client, "racever@example.com", "VerifierPass123!")
+            r_list, r_notes = await asyncio.gather(
+                race_client.get("/api/incentives", headers=auth(rv_tok)),
+                race_client.get("/api/incentives/notifications", headers=auth(rv_tok)),
+            )
+            assert r_list.status_code == 200 and r_notes.status_code == 200
+            assert len(r_list.json()) == 1
+        async with race_sf() as session:
+            cnt = (await session.execute(select(func.count(Notification.id)).where(Notification.incentive_id == due_id))).scalar_one()
+            assert cnt == 1
+    finally:
+        if prev_override is not None:
+            app.dependency_overrides[get_db] = prev_override
+        await race_engine.dispose()
